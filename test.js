@@ -49,9 +49,20 @@ if (require.main === module) {
     while (w.tick < r.end) S.step(w, q);
     assert.strictEqual(w.stock, r.final.stock); assert.strictEqual(w.delivered, r.final.delivered);
   }
-  // belt jumps over an existing belt; branching from a belt makes a splitter
+  // belts never cross; a bridge does, priced by length; branching from a belt costs extra
   let w = S.newWorld(), b = S.route(w, at(2, 0), at(2, 21)); S.apply(w, b, 0);
-  const j = S.route(w, at(0, 10), at(5, 10)); assert.strictEqual(S.check(w, j).cost, 4 + 4);
+  assert.strictEqual(S.route(w, at(0, 10), at(5, 10)), null, 'no silent hop');
+  const bridge = (x, y, x1, y1) => ({ t: 'bridge', from: -1, path: [at(x, y), at(x1, y1)], end: -1 });
+  assert.strictEqual(S.check(w, bridge(1, 10, 3, 10)).cost, 10); assert.strictEqual(S.check(w, bridge(1, 10, 6, 10)).cost, 25);
+  for (const bad of [bridge(1, 10, 7, 10), bridge(3, 10, 4, 10), bridge(1, 10, 3, 11), bridge(15, 10, 18, 10)]) assert(!S.check(w, bad).ok);
+  { // items cross, and the belt below is untouched
+    const e = S.newWorld(); let k = 0; const put = it => { const r = S.check(e, it); assert(r.ok, r.why); S.apply(e, it, k++); };
+    put({ t: 'belt', from: -1, path: [at(12, 0), at(12, 1), at(12, 2), at(12, 3), at(12, 4), at(12, 5), at(12, 6), at(12, 7), at(12, 8), at(12, 9), at(12, 10), at(12, 11)], end: -1 });
+    put({ t: 'miner', x: 8, y: 5 }); put(S.route(e, at(9, 6), at(11, 9))); put(bridge(11, 9, 13, 9)); put(S.route(e, at(13, 9), at(17, 9)));
+    for (let i = 0; i < 600; i++) S.step(e, []);
+    assert(e.wasted > 5); assert(![...Array(12).keys()].some(y => e.s0[at(12, y)] || e.s1[at(12, y)]));
+    assert.strictEqual(S.check(e, { t: 'remove', x: 11, y: 9, x1: 13, y1: 9 }).cost, -6, 'half of: bridge 10, a half belt at each end, the crossed tile');
+  }
   { // priced by drawn length: two halves make one, whatever they connect
     const e = S.newWorld(), cost = (from, path, end) => S.check(e, { t: 'belt', from, path, end }).cost;
     S.apply(e, { t: 'miner', x: 8, y: 5 }, 0); S.apply(e, { t: 'furnace', x: 11, y: 5 }, 1);
@@ -61,7 +72,7 @@ if (require.main === module) {
     const two = S.newWorld(); S.apply(two, { t: 'belt', from: -1, path: [at(2, 2), at(3, 2), at(4, 2), at(5, 2), at(6, 2)], end: -1 }, 0);
     assert.strictEqual(S.check(two, { t: 'remove', x: 2, y: 2, x1: 6, y1: 2 }).cost, -2, 'refunds half of the 4 it cost');
   }
-  const s = S.route(w, at(2, 5), at(6, 5)); assert(S.check(w, s).ok); S.apply(w, s, 1);
+  const s = S.route(w, at(2, 5), at(6, 5)); assert(S.check(w, s).ok); assert.strictEqual(S.check(w, s).cost, 4 + 5, 'length plus split'); S.apply(w, s, 1);
   assert.strictEqual(w.topo.flow[at(2, 5)].length, 2, 'splitter');
   assert(!S.check(w, { t: 'miner', x: 0, y: 0 }).ok); assert(!S.check(w, { t: 'solar', x: 17, y: 9 }).ok);
   const d = { t: 'remove', x: 0, y: 0, x1: 35, y1: 21 }; assert(S.check(w, d).cost < 0); S.apply(w, d, 2);
@@ -78,7 +89,7 @@ if (require.main === module) {
   assert.strictEqual(w.machines[0].st, 'noout');
   assert.strictEqual(link(8, 6, 8, 7), 1, 'a single half rounds up');
   go(); assert(w.wasted > 5); assert.strictEqual(w.machines[1].ore, 0, 'a furnace ignores a belt that merely passes');
-  assert.strictEqual(link(12, 9, 12, 8), 1); go(); assert.strictEqual(w.machines[1].ore, 4, 'a drawn link feeds it');
+  assert.strictEqual(link(12, 9, 12, 8), 1 + 5, 'feeding from a passing belt is a split'); go(); assert.strictEqual(w.machines[1].ore, 4, 'a drawn link feeds it');
   assert.strictEqual(S.route(w, at(12, 9), at(12, 8)), null, 'no duplicate links');
   assert(!S.check(w, { t: 'belt', from: at(12, 8), path: [], end: at(12, 9) }).ok, 'one link per side');
   assert(!S.check(w, { t: 'belt', from: at(1, 1), path: [at(2, 1)], end: -1 }).ok, 'solar has no output');

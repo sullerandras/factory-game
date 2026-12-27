@@ -1,9 +1,9 @@
 'use strict';
 const S = window.Sim, { W, H, TPS, DEFS } = S;
 const $ = id => document.getElementById(id);
-const COL = { belt: '#6d797c', miner: '#c98a4b', drill: '#e8a63c', furnace: '#b8574a', arc: '#d970a8', gen: '#7f8fd6', solar: '#4aa3c7', remove: '#ef7d6b' };
+const COL = { belt: '#6d797c', bridge: '#d9c27a', miner: '#c98a4b', drill: '#e8a63c', furnace: '#b8574a', arc: '#d970a8', gen: '#7f8fd6', solar: '#4aa3c7', remove: '#ef7d6b' };
 const ITEM = { [S.ORE]: '#5fb0d9', [S.PLATE]: '#f2f4f3', [S.COAL]: '#0b0d0e' };
-const TOOLS = ['select', 'belt', 'miner', 'furnace', 'drill', 'arc', 'gen', 'solar', 'remove'];
+const TOOLS = ['select', 'belt', 'bridge', 'miner', 'furnace', 'drill', 'arc', 'gen', 'solar', 'remove'];
 const KEY = 'build-order-v2';
 const fmt = t => { const s = t / TPS, m = Math.floor(s / 60); return m + ':' + (s - m * 60).toFixed(1).padStart(4, '0'); };
 
@@ -80,14 +80,14 @@ function info() {
   if (msg && performance.now() - msgT < 3000) { el.textContent = msg; el.className = 'bad'; return; }
   el.className = '';
   el.textContent = tool === 'select' ? 'Click a building to find its order. Drag a machine to move it. Right-click with any tool deletes an order.'
-    : `${DEFS[tool].cost ? DEFS[tool].cost + (tool === 'belt' ? ' plate' : ' plates') + (tool === 'belt' ? ' from one tile to the next, +4 to hop over another belt. ' : '. ') : ''}${DEFS[tool].desc}`;
+    : `${DEFS[tool].cost ? DEFS[tool].cost + (tool === 'belt' ? ' plate' : ' plates') + (tool === 'bridge' ? ' per tile of length. ' : tool === 'belt' ? ` from one tile to the next, +${S.SPLIT_COST} to split an existing belt. ` : '. ') : ''}${DEFS[tool].desc}`;
 }
 function drawTools() {
   $('tools').innerHTML = '';
   TOOLS.forEach((t, i) => {
     const b = document.createElement('button');
     b.innerHTML = (t === 'select' ? 'Select' : DEFS[t].name) + (t !== 'select' && DEFS[t].cost ? `<i>${DEFS[t].cost}</i>` : '');
-    b.title = 'Key ' + (i + 1); b.className = tool === t ? 'on' : '';
+    b.title = 'Key ' + (i + 1) % 10; b.className = tool === t ? 'on' : '';
     b.onclick = () => setTool(t); $('tools').append(b);
   });
   info();
@@ -130,7 +130,7 @@ function drawList() {
     r.className = 'row' + (!l || l.blocked ? ' err' : ''); r.draggable = true; r.tabIndex = 0;
     if (i === sel) r.style.background = '#3a454a';
     const val = v == null ? '' : v === Infinity ? '<span title="Without this you never reach the goal">vital</span>' : v >= 0 ? `<span class="good">${(v / TPS).toFixed(1)}s</span>` : `<span class="bad" title="You would be faster without this">${(v / TPS).toFixed(1)}s</span>`;
-    r.innerHTML = `<span class="n">${i + 1}</span><span class="sw" style="background:${COL[it.t]}"></span><span class="name">${DEFS[it.t].name}${it.t === 'belt' && l && l.len ? ' ×' + l.len : ''}</span><span class="t">${!l ? 'never' : l.blocked ? 'blocked' : fmt(l.tick)}</span><span class="v">${val}</span><button title="Delete order">×</button>`;
+    r.innerHTML = `<span class="n">${i + 1}</span><span class="sw" style="background:${COL[it.t]}"></span><span class="name">${DEFS[it.t].name}${l && l.len ? ' ×' + l.len : ''}</span><span class="t">${!l ? 'never' : l.blocked ? 'blocked' : fmt(l.tick)}</span><span class="v">${val}</span><button title="Delete order">×</button>`;
     if (!l) r.title = whyNever(i); else if (l.blocked) r.title = l.blocked;
     r.onclick = () => setCursor(i + 1, i);
     r.onkeydown = e => {
@@ -216,11 +216,12 @@ function drawPort(a, b) {
   g.fillStyle = '#f0b84a'; g.strokeStyle = '#15191b'; g.lineWidth = 1.5; g.beginPath();
   g.moveTo(x + dx * q, y + dy * q); g.lineTo(x - dx * q - dy * q * 1.2, y - dy * q - dx * q * 1.2); g.lineTo(x - dx * q + dy * q * 1.2, y - dy * q + dx * q * 1.2); g.closePath(); g.fill(); g.stroke();
 }
-// Drawn after all belts, or the belt being crossed would paint over it.
+// Drawn after belts and machines, or whatever is being crossed would paint over it.
 function drawBridge(a, b) {
   if (!S.isJump(a, b)) return;
   g.strokeStyle = '#f0b84aaa'; g.lineWidth = Z * .2; g.setLineDash([Z * .25, Z * .2]);
   g.beginPath(); g.moveTo(cx(a), cy(a)); g.lineTo(cx(b), cy(b)); g.stroke(); g.setLineDash([]);
+  chevron((cx(a) + cx(b)) / 2, (cy(a) + cy(b)) / 2, S.side(a, b), '#fff');
 }
 // pads: belt cells to draw, pipes: links, isBelt: which ends of a link are belts
 function drawBelts(pads, pipes, isBelt, col) {
@@ -231,9 +232,8 @@ function drawBelts(pads, pipes, isBelt, col) {
     if (isBelt(a)) chevron(cx(a) + dx, cy(a) + dy, d);
     if (isBelt(b)) chevron(cx(b) - dx, cy(b) - dy, d);
   }
-  for (const [a, b] of pipes) drawBridge(a, b);
 }
-const drawPorts = (pipes, isBelt) => { for (const [a, b] of pipes) if (!isBelt(a) || !isBelt(b)) drawPort(a, b); };
+const drawPorts = (pipes, isBelt) => { for (const [a, b] of pipes) if (S.isJump(a, b)) drawBridge(a, b); else if (!isBelt(a) || !isBelt(b)) drawPort(a, b); };
 // Links of an order; anything at its two ends that is not a machine or the hub is a belt.
 function drawBeltOrder(it, w, col) {
   const pipes = S.pipesOf(it), isBelt = c => it.path.includes(c) || w.topo.occ[c] === S.OBELT;
@@ -244,7 +244,7 @@ function outline(c, w, col) {
   g.strokeStyle = col; g.lineWidth = 2.5; g.strokeRect(x * Z, y * Z, s * Z, s * Z);
 }
 function drawOrder(it, ok) {
-  if (it.t === 'belt') drawBeltOrder(it, layout, ok ? '#8a7440' : '#8a4038');
+  if (S.isLine(it)) drawBeltOrder(it, layout, ok ? '#8a7440' : '#8a4038');
   else if (it.t === 'remove') { g.fillStyle = '#ef7d6b44'; g.strokeStyle = COL.remove; g.lineWidth = 2; g.fillRect(it.x * Z, it.y * Z, (it.x1 - it.x + 1) * Z, (it.y1 - it.y + 1) * Z); g.strokeRect(it.x * Z, it.y * Z, (it.x1 - it.x + 1) * Z, (it.y1 - it.y + 1) * Z); }
   else drawMachine(it.t, it.x, it.y);
 }
@@ -290,7 +290,7 @@ function draw() {
   // selection
   if (sel >= 0 && queue[sel]) {
     const it = queue[sel]; g.strokeStyle = '#f0b84a'; g.lineWidth = 2;
-    if (it.t === 'belt') {
+    if (S.isLine(it)) {
       for (const c of it.path) g.strokeRect((c % W) * Z + 1, (c / W | 0) * Z + 1, Z - 2, Z - 2);
       if (!it.path.length) for (const [a, b] of S.pipesOf(it)) g.strokeRect((Math.min(a % W, b % W)) * Z, Math.min(a / W | 0, b / W | 0) * Z, (Math.abs(a % W - b % W) + 1) * Z, (Math.abs((a / W | 0) - (b / W | 0)) + 1) * Z);
     }
@@ -300,11 +300,12 @@ function draw() {
   const p = preview();
   if (p) {
     g.globalAlpha = .75; drawOrder(p.it, p.ok); g.globalAlpha = 1;
-    if (!p.ok && p.it.t !== 'belt' && p.it.t !== 'remove') { g.fillStyle = '#ff5a4577'; g.fillRect(p.it.x * Z, p.it.y * Z, 2 * Z, 2 * Z); }
+    if (!p.ok && !S.isLine(p.it) && p.it.t !== 'remove') { g.fillStyle = '#ff5a4577'; g.fillRect(p.it.x * Z, p.it.y * Z, 2 * Z, 2 * Z); }
   }
-  if (tool === 'belt' && hover) { // what the belt will connect
+  if ((tool === 'belt' || tool === 'bridge') && hover) { // what the belt will connect
     if (drag) outline(drag.c, layout, '#7ccf8a');
-    if (!drag || hover.c !== drag.c) outline(hover.c, layout, drag ? (p && p.ok ? '#f0b84a' : '#ef7d6b') : '#7ccf8a');
+    const at = tool === 'bridge' && p ? p.it.path[1] : hover.c;
+    if (!drag || at !== drag.c) outline(at, layout, drag ? (p && p.ok ? '#f0b84a' : '#ef7d6b') : '#7ccf8a');
   }
   tooltip(w, p); syncList(w.tick);
   $('stock').textContent = w.stock.toLocaleString();
@@ -326,6 +327,13 @@ function preview() {
     if (key !== routeKey) { routeKey = key; routeVal = S.route(layout, drag.c, hover.c, avoidMask()); }
     return routeVal && { it: routeVal, ...S.check(layout, routeVal) };
   }
+  if (tool === 'bridge') { // snaps to the nearest straight line and the longest span
+    if (!drag || hover.c === drag.c) return null;
+    const dx = hover.x - drag.x, dy = hover.y - drag.y, cap = v => Math.max(-S.MAX_BRIDGE, Math.min(S.MAX_BRIDGE, v));
+    const end = Math.abs(dx) >= Math.abs(dy) ? drag.c + cap(dx) : drag.c + cap(dy) * W;
+    const it = { t: 'bridge', from: -1, path: [drag.c, end], end: -1 };
+    return { it, ...S.check(layout, it) };
+  }
   if (tool === 'remove') {
     const a = drag || hover, it = { t: 'remove', x: Math.min(a.x, hover.x), y: Math.min(a.y, hover.y), x1: Math.max(a.x, hover.x), y1: Math.max(a.y, hover.y) };
     return { it, ...S.check(layout, it) };
@@ -338,7 +346,7 @@ function noRoute(a, b) {
   const o = layout.topo.occ;
   if (a === b || (o[a] >= S.OM && o[a] === o[b])) return 'Drag from a source to a destination.';
   if (o[a] === S.OHUB) return 'Nothing comes out of the hub. Drag towards it.';
-  return 'No route there, or the two are already connected.';
+  return 'No clear route, or the two are already connected. To cross something, use a bridge.';
 }
 // Everything a belt is fed by and leads to, following its links both ways.
 function beltEnds(w, c) {
@@ -355,8 +363,8 @@ function tooltip(w, p) {
   const el = $('tip'); if (!hover) { el.style.display = 'none'; return; }
   const o = w.topo.occ[hover.c]; let s = '';
   if (p && !(drag && drag.kind === 'move')) {
-    if (p.it.t === 'belt' ? drag : p.it.t === 'remove' ? p.ok : o === S.EMPTY || p.upgrade) {
-      s = p.ok ? (p.cost < 0 ? `Refund ${-p.cost}` : `${p.cost} plate${p.cost === 1 ? '' : 's'}`) : p.why;
+    if (S.isLine(p.it) ? drag : p.it.t === 'remove' ? p.ok : o === S.EMPTY || p.upgrade) {
+      s = p.ok ? (p.cost < 0 ? `Refund ${-p.cost}` : `${p.cost} plate${p.cost === 1 ? '' : 's'}${p.split ? `, ${p.split} of it for splitting the belt` : ''}`) : p.why;
       if (DEFS[p.it.t].group === 'mine' && p.ok) { const u = S.oreUnder(p.it.x, p.it.y); s += `<br>${u.tiles} of 4 tiles on ${u.item === S.ORE ? 'iron ore' : 'coal'}`; }
     }
   }
@@ -385,7 +393,7 @@ function orderAt(c) { // prefer what is visible now, then ghosts
   const x = hover.px / Z - c % W - .5, y = hover.py / Z - (c / W | 0) - .5;
   if (Math.max(Math.abs(x), Math.abs(y)) > .25 && ghosts.belt[c]) {
     const d = Math.abs(x) > Math.abs(y) ? (x > 0 ? 0 : 2) : y > 0 ? 1 : 3;
-    for (let i = queue.length - 1; i >= 0; i--) if (queue[i].t === 'belt' && S.pipesOf(queue[i]).some(([a, b]) => (a === c && S.side(a, b) === d) || (b === c && S.side(b, a) === d))) return i;
+    for (let i = queue.length - 1; i >= 0; i--) if (S.isLine(queue[i]) && S.pipesOf(queue[i]).some(([a, b]) => (a === c && S.side(a, b) === d) || (b === c && S.side(b, a) === d))) return i;
   }
   for (const w of [stateAt(head), ghosts]) {
     const o = w.topo.occ[c];
@@ -405,7 +413,7 @@ cv.onpointerdown = e => {
     const i = orderAt(hover.c); if (i < 0) { sel = -1; drawList(); return; }
     sel = i; drawList(); const row = $('list').querySelectorAll('.row')[i]; if (row) row.scrollIntoView({ block: 'nearest' });
     if (queue[i].x != null && queue[i].t !== 'remove') drag = { kind: 'move', i, dx: hover.x - queue[i].x, dy: hover.y - queue[i].y, c: hover.c };
-  } else if (tool === 'belt' || tool === 'remove') drag = { ...hover };
+  } else if (tool === 'belt' || tool === 'bridge' || tool === 'remove') drag = { ...hover };
   else { const p = preview(); if (p) insert(p.it); }
 };
 cv.onpointerup = e => {
@@ -417,7 +425,7 @@ cv.onpointerup = e => {
     const c = S.check(S.layoutAt(q, d.i), p.it); if (!c.ok) return flash(c.why);
     edit(() => { queue[d.i] = p.it; }); return;
   }
-  if (p) insert(p.it); else if (tool === 'belt') flash(noRoute(d.c, hover.c));
+  if (p) insert(p.it); else if (tool === 'belt') flash(noRoute(d.c, hover.c)); else if (tool === 'bridge') flash('Drag from where the bridge starts to where it lands.');
 };
 cv.onpointercancel = () => { drag = null; };
 
@@ -464,7 +472,7 @@ window.onkeydown = e => {
   if (mod || e.altKey) return;
   if (e.key === ' ') { e.preventDefault(); if (!e.repeat) { if (document.activeElement) document.activeElement.blur(); togglePlay(); } }
   else if (e.key === 'Escape') setTool('select');
-  else if (TOOLS[e.key - 1]) setTool(TOOLS[e.key - 1]);
+  else if (/^[0-9]$/.test(e.key)) setTool(TOOLS[(+e.key + 9) % 10]);
 };
 window.onresize = resize;
 

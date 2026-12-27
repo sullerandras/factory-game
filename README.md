@@ -6,7 +6,8 @@ so the same queue always gives the same time.
 
 Belts connect only what you drag them between. Each belt tile has a half segment per link: one in from its
 source, one out to its destination. Standing next to a belt does nothing. Machines that touch each other
-(or the hub) hand over directly.
+(or the hub) hand over directly. Belts never cross on their own: that takes a bridge, priced by length.
+Giving a belt tile a second way out is a split and costs extra; merging is free.
 
 Play: open `index.html` in a browser. No build step.
 

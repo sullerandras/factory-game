@@ -60,6 +60,8 @@ const click = (x, y, btn) => drag(x, y, x, y, btn), types = () => ev("queue.map(
     drag(8, 6, 9, 7); assert.strictEqual(ev('queue.length'), 3, ev('msg')); assert.strictEqual(ev('res.log[2].tick'), 0);
     drag(8, 6, 9, 7); assert.strictEqual(ev('queue.length'), 3, 'already connected');
     assert(/From: miner<br>To: hub/.test(ev(`stateAt(5), beltEnds(ghosts, ${7 * 36 + 9})`)));
+    ev("setTool('bridge')"); drag(12, 5, 13, 16); assert.strictEqual(ev('queue[3].t + queue[3].path'), 'bridge' + [5 * 36 + 12, 10 * 36 + 12], 'snaps straight and to the longest span');
+    c.onkeydown({ key: '0' }); assert.strictEqual(ev('tool'), 'remove');
     ev(`queue = ${saved}; cursor = queue.length; refresh()`); frame();
   }
   const before = ev('res.finish'); ev('reorder(11, 9)'); assert.strictEqual(ev('delta'), ev('res.finish') - before);

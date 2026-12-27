@@ -3,7 +3,7 @@
 (function (root) {
 'use strict';
 const W = 36, H = 22, N = W * H, TPS = 10;
-const GOAL = 2000, START = 90, JUMP_COST = 4, MAX_JUMP = 3;
+const GOAL = 2000, START = 90, BRIDGE_COST = 5, MAX_BRIDGE = 5, SPLIT_COST = 5;
 const MAX_TICKS = 20 * 60 * TPS, STALL_TICKS = 90 * TPS;
 const ORE = 1, PLATE = 2, COAL = 3;
 const HUB = { x: 17, y: 9, s: 3 };
@@ -13,6 +13,7 @@ const WORK = 80000, BUF = 4;
 // speed: work per tick (for miners, per ore tile covered); an item takes WORK.
 const DEFS = {
   belt:    { name: 'Belt', cost: 1, desc: '5 items/s. Drag from a source to a destination. It only connects to those two, never to what it passes.' },
+  bridge:  { name: 'Bridge', cost: BRIDGE_COST, desc: `Crosses over anything in a straight line, up to ${MAX_BRIDGE} tiles. Drag from where it starts to where it lands, then connect belts to its ends.` },
   miner:   { name: 'Miner', cost: 10, speed: 1000, group: 'mine', desc: '0.5/s on 4 ore tiles. No power needed.' },
   drill:   { name: 'Electric drill', cost: 35, speed: 4000, power: 3, group: 'mine', desc: '2/s on 4 ore tiles. Uses 3 power.' },
   furnace: { name: 'Coal furnace', cost: 20, speed: 8000, group: 'smelt', desc: 'Turns 1 ore into 1 plate, 1 per second (2 full miners). Burns 1 coal per 5 plates.' },
@@ -111,7 +112,9 @@ function oreUnder(x, y) {
   for (const c of quad(x, y)) { if (ground[c] === ORE) a++; else if (ground[c] === COAL) b++; }
   return b > a ? { item: COAL, tiles: b } : { item: ORE, tiles: a };
 }
-const isJump = (a, b) => Math.abs(a % W - b % W) + Math.abs((a / W | 0) - (b / W | 0)) > 1;
+const span = (a, b) => Math.abs(a % W - b % W) + Math.abs((a / W | 0) - (b / W | 0));
+const isJump = (a, b) => span(a, b) > 1;
+const isLine = it => it.t === 'belt' || it.t === 'bridge'; // orders made of links
 
 // Links a belt order makes, in flow order. `from` is a machine cell or -1, `end` any cell or -1.
 // An empty path joins a machine to a belt it touches.
@@ -128,11 +131,28 @@ function addLink(w, a, b) {
   if (w.belt[a]) w.out[a] = [...w.out[a], b]; else w.feed[b] = [...w.feed[b], a];
 }
 
+// What a belt tile is worth: its half of every link, plus its splits.
+function beltValue(w, c) {
+  let v = 0, outs = 0;
+  for (const [a, b] of w.topo.pipes) {
+    if (a === c) outs++; else if (b !== c) continue;
+    v += (isJump(a, b) ? span(a, b) * BRIDGE_COST : 1) / 2;
+  }
+  return v + Math.max(0, outs - 1) * SPLIT_COST;
+}
+
 // Returns {cost, ok, why}. Cost may be negative (demolition refund).
 function check(w, it) {
   const occ = w.topo.occ, no = why => ({ ok: false, cost: 0, why });
-  if (it.t === 'belt') {
+  if (isLine(it)) {
     const p = it.path, L = pipesOf(it), used = (a, b) => w.belt[a] && w.topo.sides[a] >> side(a, b) & 1;
+    if (it.t === 'bridge') {
+      const [a, b] = p, n = span(a, b);
+      if (a % W !== b % W && (a / W | 0) !== (b / W | 0)) return no('A bridge has to be straight');
+      if (n < 2) return no('Too short for a bridge, use a belt');
+      if (n > MAX_BRIDGE) return no(`A bridge spans at most ${MAX_BRIDGE} tiles`);
+      if (p.some(c => occ[c] !== EMPTY && occ[c] !== OBELT)) return no('A bridge has to start and land on open ground or a belt');
+    }
     for (let i = 0; i < p.length; i++) {
       if (occ[p[i]] !== EMPTY) { // only an open end may be an existing belt: that is where the two join
         const open = (i === 0 && it.from < 0) || (i === p.length - 1 && it.end < 0);
@@ -145,18 +165,20 @@ function check(w, it) {
     if (dst >= OM) { const t = w.machines[dst - OM].t; if (!accepts(t, ORE) && !accepts(t, COAL)) return no(`${DEFS[t].name}: takes no deliveries`); }
     // Priced by what is drawn: half a plate per half segment, rounded up per order.
     const isBelt = c => w.belt[c] || p.includes(c);
-    let halves = 0, hops = 0;
+    let halves = 0, len = 0, bridge = 0, splits = 0;
     for (const [a, b] of L) {
       if (used(a, b) || used(b, a)) return no('That side of the belt is already connected');
-      halves += (isBelt(a) ? 1 : 0) + (isBelt(b) ? 1 : 0);
-      if (isJump(a, b)) hops++;
+      if (isJump(a, b)) { len += span(a, b); bridge += span(a, b) * BRIDGE_COST; }
+      else halves += (isBelt(a) ? 1 : 0) + (isBelt(b) ? 1 : 0);
+      // every way out of a tile after the first is a split, whether it feeds a belt or a machine
+      if (w.belt[a] && w.out[a].some(n => side(a, n) !== side(a, b))) splits++;
     }
-    const len = Math.max(1, Math.ceil(halves / 2));
-    return { ok: true, cost: len + hops * JUMP_COST, len };
+    const flat = Math.ceil(halves / 2) || (bridge ? 0 : 1), split = splits * SPLIT_COST;
+    return { ok: true, cost: flat + bridge + split, len: len + flat, split };
   }
   if (it.t === 'remove') {
     let val = 0, any = false;
-    for (let y = it.y; y <= it.y1; y++) for (let x = it.x; x <= it.x1; x++) if (w.belt[y * W + x]) { any = true; for (let d = 0; d < 4; d++) val += (w.topo.sides[y * W + x] >> d & 1) / 2; }
+    for (let y = it.y; y <= it.y1; y++) for (let x = it.x; x <= it.x1; x++) if (w.belt[y * W + x]) { any = true; val += beltValue(w, y * W + x); }
     for (const m of w.machines) if (hits(m, it)) { any = true; val += DEFS[m.t].cost; }
     return any ? { ok: true, cost: -Math.floor(val / 2) } : no('Nothing to demolish');
   }
@@ -172,7 +194,7 @@ function check(w, it) {
 const hits = (m, r) => m.x + 1 >= r.x && m.x <= r.x1 && m.y + 1 >= r.y && m.y <= r.y1;
 
 function apply(w, it, qi) {
-  if (it.t === 'belt') {
+  if (isLine(it)) {
     for (const c of it.path) if (!w.belt[c]) { w.belt[c] = 1; w.src[c] = qi; }
     for (const [a, b] of pipesOf(it)) addLink(w, a, b);
   } else if (it.t === 'remove') {
@@ -317,7 +339,7 @@ function layoutAt(queue, k) {
   return w;
 }
 
-// Cheapest belt from one thing to another. Hops over existing belts. Null if there is none,
+// Cheapest belt from one thing to another. Never crosses anything: that takes a bridge. Null if there is none,
 // or if the two are already linked.
 function route(w, from, to, avoid) {
   const { occ, sides, pipes } = w.topo, oTo = occ[to], oFrom = occ[from];
@@ -353,11 +375,8 @@ function route(w, from, to, avoid) {
     }
     for (let d = 0; d < 4; d++) {
       if (!leave(c, d)) continue;
-      const turn = d === dir ? 0 : 0.3; let n = nb(c, d);
-      if (free(n)) { relax(n * 4 + d, dist[s] + 1 + turn, s); continue; }
-      let k = 0;
-      while (n >= 0 && occ[n] === OBELT && k < MAX_JUMP) { n = nb(n, d); k++; }
-      if (k && free(n)) relax(n * 4 + d, dist[s] + 1 + JUMP_COST + turn, s);
+      const n = nb(c, d);
+      if (free(n)) relax(n * 4 + d, dist[s] + 1 + (d === dir ? 0 : 0.3), s);
     }
   }
   if (!best) return null;
@@ -366,6 +385,6 @@ function route(w, from, to, avoid) {
   return { t: 'belt', from: machine ? src[first] : -1, path: path.reverse(), end: best.end };
 }
 
-root.Sim = { W, H, N, TPS, GOAL, START, ORE, PLATE, COAL, HUB, DEFS, EMPTY, OHUB, OBELT, OM, ground, newWorld, clone, step, run, check, apply, layoutAt, route, oreUnder, quad, nb, side, isJump, pipesOf };
+root.Sim = { W, H, N, TPS, GOAL, START, ORE, PLATE, COAL, HUB, DEFS, EMPTY, OHUB, OBELT, OM, ground, newWorld, clone, step, run, check, apply, layoutAt, route, oreUnder, quad, nb, side, isJump, isLine, pipesOf, MAX_BRIDGE, SPLIT_COST };
 if (typeof module !== 'undefined') module.exports = root.Sim;
 })(typeof window !== 'undefined' ? window : globalThis);
