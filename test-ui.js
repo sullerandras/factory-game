@@ -2,7 +2,7 @@
 const vm = require('vm'), fs = require('fs'), assert = require('assert'), path = require('path');
 const store = {}, els = {}; let frameFn = null, now = 0;
 const ctx2d = new Proxy({}, { get: (o, k) => k in o ? o[k] : () => {}, set: (o, k, v) => { o[k] = v; return true; } });
-const mk = id => ({ id, style: {}, children: [], classList: { add() {}, remove() {} }, clientWidth: 900, clientHeight: 76, offsetWidth: 100, offsetHeight: 50, scrollTop: 0,
+const mk = id => ({ id, style: {}, children: [], classList: { on: {}, add() {}, remove() {}, toggle(k, v) { this.on[k] = v; } }, clientWidth: 900, clientHeight: 76, offsetWidth: 100, offsetHeight: 50, scrollTop: 0,
   getContext: () => ctx2d, getBoundingClientRect: () => ({ left: 0, top: 0, width: 864, height: 528 }), append(...a) { this.children.push(...a); },
   querySelector() { return this._b || (this._b = mk('b')); }, querySelectorAll() { return this.children.filter(c => /^row/.test(c.className)); },
   setPointerCapture() {}, scrollIntoView() {}, blur() {}, set innerHTML(v) { this._h = v; this.children = []; }, get innerHTML() { return this._h; } });
@@ -34,6 +34,10 @@ const click = (x, y, btn) => drag(x, y, x, y, btn), types = () => ev("queue.map(
   assert(ev('res.finish') > 0 && ev('head') > 0 && ev('playing')); await sleep(900);
   assert.strictEqual(ev('values.filter(v => v != null).length'), ev('queue.length'), 'every order is valued');
   console.log('example', ev('res.finish') / 10, 'values', ev('values.map(v => v === Infinity ? "vital" : v / 10).join(" ")'));
+  for (const t of [0, 1, 300, 600, 5000]) { // list fading matches what stands on the map
+    ev(`head=${t}; playing=false`); frame();
+    assert.strictEqual(ev("rows.filter(r => !r.classList.on.future).length"), ev('world.qi'), 'faded rows at ' + t);
+  }
   const before = ev('res.finish'); ev('reorder(11, 9)'); assert.strictEqual(ev('delta'), ev('res.finish') - before);
   ev('setCursor(5, 4)'); ev("setTool('solar')"); click(2, 18); assert.strictEqual(ev('queue[5].t'), 'solar', 'inserts mid-queue'); assert.strictEqual(ev('cursor'), 6);
   ev("setTool('remove')"); els.map.onpointermove(e(2, 18)); frame();

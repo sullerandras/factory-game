@@ -92,9 +92,20 @@ function setCursor(k, i) {
   const l = res.log[i]; if (l && l.tick != null) head = Math.min(l.tick + 1, res.end);
   playing = false; drawList();
 }
+// Fade orders not built yet at the playhead, matching the ghosts on the map.
+let rows = [], builtShown = -1;
+const isBuilt = (i, tick) => !!res.log[i] && res.log[i].tick < tick;
+function syncList(tick) {
+  let n = 0; while (n < queue.length && (isBuilt(n, tick) || (res.log[n] && res.log[n].blocked))) n++;
+  if (n === builtShown) return;
+  const follow = builtShown >= 0 && (playing || seeking);
+  builtShown = n;
+  rows.forEach((r, i) => r.classList.toggle('future', !isBuilt(i, tick)));
+  if (follow && rows.length) rows[Math.max(0, n - 1)].scrollIntoView({ block: 'nearest' });
+}
 let dragRow = -1;
 function drawList() {
-  const el = $('list'), top = el.scrollTop; el.innerHTML = '';
+  const el = $('list'), top = el.scrollTop; el.innerHTML = ''; rows = []; builtShown = -1;
   const mark = k => {
     if (k !== cursor) return;
     const d = document.createElement('div'); d.className = 'ins'; el.append(d);
@@ -122,7 +133,7 @@ function drawList() {
     r.ondragover = e => { e.preventDefault(); r.classList.add('over'); };
     r.ondragleave = () => r.classList.remove('over');
     r.ondrop = e => { e.preventDefault(); e.stopPropagation(); reorder(dragRow, i); };
-    el.append(r); mark(i + 1);
+    el.append(r); rows.push(r); mark(i + 1);
   });
   el.scrollTop = top;
 }
@@ -232,7 +243,7 @@ function draw() {
     g.globalAlpha = .75; drawOrder(p.it); g.globalAlpha = 1;
     if (!p.ok && p.it.t !== 'belt' && p.it.t !== 'remove') { g.fillStyle = '#ff5a4577'; g.fillRect(p.it.x * Z, p.it.y * Z, 2 * Z, 2 * Z); }
   }
-  tooltip(w, p);
+  tooltip(w, p); syncList(w.tick);
   $('stock').textContent = w.stock.toLocaleString();
   const i = Math.floor(w.tick / 10), a = res.curve[Math.max(0, i - 10)] || 0;
   $('rate').textContent = ((w.delivered - a) / Math.max(1, Math.min(10, w.tick / 10))).toFixed(1) + '/s';
@@ -340,7 +351,9 @@ function drawTimeline() {
   const x = Math.min(head, res.end) / sp * w; c.fillStyle = '#fff'; c.fillRect(x - 1, 0, 2, base + 8);
 }
 const seek = e => { const r = tl.getBoundingClientRect(); head = Math.max(0, Math.min(res.end, (e.clientX - r.left) / r.width * span())); };
-tl.onpointerdown = e => { tl.setPointerCapture(e.pointerId); playing = false; seek(e); };
+let seeking = false;
+tl.onpointerdown = e => { tl.setPointerCapture(e.pointerId); playing = false; seeking = true; seek(e); };
+tl.onpointerup = tl.onpointercancel = () => { seeking = false; };
 tl.onpointermove = e => { if (e.buttons) seek(e); };
 
 // ---------- controls ----------
