@@ -1,0 +1,12 @@
+# Build Order (prototype)
+
+A factory game about optimizing a build order. Get 2,000 plates into the hub as fast as possible.
+Each order in the queue is built the moment you can afford it, and the simulation is deterministic,
+so the same queue always gives the same time.
+
+Play: open `index.html` in a browser. No build step.
+
+- `sim.js`: the simulation, with no DOM code. Building stats and the map are at the top.
+- `game.js`, `index.html`: interface.
+- `node test.js`: rule checks and timings for a few hand-written strategies.
+- `node test-ui.js`: drives the interface with pointer events against a stub DOM.

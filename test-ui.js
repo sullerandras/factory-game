@@ -1,0 +1,43 @@
+// node test-ui.js : drives game.js with pointer events against a stub DOM (no rendering check).
+const vm = require('vm'), fs = require('fs'), assert = require('assert'), path = require('path');
+const store = {}, els = {}; let frameFn = null, now = 0;
+const ctx2d = new Proxy({}, { get: (o, k) => k in o ? o[k] : () => {}, set: (o, k, v) => { o[k] = v; return true; } });
+const mk = id => ({ id, style: {}, children: [], classList: { add() {}, remove() {} }, clientWidth: 900, clientHeight: 76, offsetWidth: 100, offsetHeight: 50, scrollTop: 0,
+  getContext: () => ctx2d, getBoundingClientRect: () => ({ left: 0, top: 0, width: 864, height: 528 }), append(...a) { this.children.push(...a); },
+  querySelector() { return this._b || (this._b = mk('b')); }, querySelectorAll() { return this.children.filter(c => /^row/.test(c.className)); },
+  setPointerCapture() {}, scrollIntoView() {}, blur() {}, set innerHTML(v) { this._h = v; this.children = []; }, get innerHTML() { return this._h; } });
+const boot = () => {
+  for (const k in els) delete els[k];
+  const c = { console, Math, JSON, Object, setTimeout, performance, devicePixelRatio: 1, requestAnimationFrame: f => { frameFn = f; },
+    localStorage: { getItem: k => store[k] || null, setItem: (k, v) => { store[k] = v; } },
+    document: { getElementById: id => els[id] || (els[id] = mk(id)), createElement: () => mk('new'), activeElement: null } };
+  c.window = c; vm.createContext(c);
+  for (const f of ['sim.js', 'game.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, f), 'utf8'), c, { filename: f });
+  return c;
+};
+let c = boot();
+const ev = s => vm.runInContext(s, c), frame = () => frameFn(now += 16), sleep = ms => new Promise(r => setTimeout(r, ms));
+const e = (x, y, button) => ({ clientX: (x + .5) * 24, clientY: (y + .5) * 24, button: button || 0, pointerId: 1 });
+const drag = (x, y, a, b, btn) => { const m = els.map; m.onpointermove(e(x, y)); frame(); m.onpointerdown(e(x, y, btn)); m.onpointermove(e(a, b)); frame(); m.onpointerup(e(a, b, btn)); frame(); };
+const click = (x, y, btn) => drag(x, y, x, y, btn), types = () => ev("queue.map(i => i.t).join(' ')");
+(async () => {
+  frame();
+  click(8, 5); ev("setTool('belt')"); drag(9, 6, 17, 10);
+  ev("setTool('miner')"); click(11, 14); ev("setTool('belt')"); drag(12, 14, 12, 7);
+  assert.strictEqual(types(), 'miner belt miner belt');
+  assert(ev('res.log.every(l => l.tick != null)'), ev('JSON.stringify(res.log)'));
+  ev("setTool('furnace')"); click(14, 8 - 4); assert.strictEqual(ev('queue.length'), 5, ev('msg'));
+  ev("setTool('select')"); drag(14, 4, 15, 4); assert.strictEqual(ev('queue[4].x'), 15, 'drag moves a machine');
+  click(11, 15, 2); assert.strictEqual(types(), 'miner belt belt furnace', 'right-click deletes the order');
+  els.undo.onclick(); assert.strictEqual(ev('queue.length'), 5); els.redo.onclick(); assert.strictEqual(ev('queue.length'), 4);
+  els.example.onclick(); for (let i = 0; i < 200; i++) frame();
+  assert(ev('res.finish') > 0 && ev('head') > 0 && ev('playing')); await sleep(900);
+  assert.strictEqual(ev('values.filter(v => v != null).length'), ev('queue.length'), 'every order is valued');
+  console.log('example', ev('res.finish') / 10, 'values', ev('values.map(v => v === Infinity ? "vital" : v / 10).join(" ")'));
+  const before = ev('res.finish'); ev('reorder(11, 9)'); assert.strictEqual(ev('delta'), ev('res.finish') - before);
+  ev('setCursor(5, 4)'); ev("setTool('solar')"); click(2, 18); assert.strictEqual(ev('queue[5].t'), 'solar', 'inserts mid-queue'); assert.strictEqual(ev('cursor'), 6);
+  ev("setTool('remove')"); els.map.onpointermove(e(2, 18)); frame();
+  for (const t of [1500, 100, 3000]) { ev(`head=${t}`); frame(); assert.strictEqual(ev('world.tick'), t); }
+  const n = ev('queue.length'); c = boot(); frame(); assert.strictEqual(ev('queue.length'), n, 'saved across reloads'); assert(ev('best.finish') > 0);
+  console.log('ui checks passed'); process.exit(0);
+})().catch(x => { console.error(x); process.exit(1); });
