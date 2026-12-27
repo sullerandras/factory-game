@@ -4,6 +4,10 @@ A factory game about optimizing a build order. Get 2,000 plates into the hub as 
 Each order in the queue is built the moment you can afford it, and the simulation is deterministic,
 so the same queue always gives the same time.
 
+Belts connect only what you drag them between. Each belt tile has a half segment per link: one in from its
+source, one out to its destination. Standing next to a belt does nothing. Machines that touch each other
+(or the hub) hand over directly.
+
 Play: open `index.html` in a browser. No build step.
 
 - `sim.js`: the simulation, with no DOM code. Building stats and the map are at the top.

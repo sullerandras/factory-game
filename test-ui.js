@@ -52,6 +52,16 @@ const click = (x, y, btn) => drag(x, y, x, y, btn), types = () => ev("queue.map(
     assert(/costs 50 plates.*only 10 /.test(ev('rows[4].title')), ev('rows[4].title')); assert(/order 5 /.test(ev('rows[5].title')));
     ev(`queue = ${saved}; refresh()`); frame();
   }
+  { // belts: a machine links to a belt it touches, and right-clicking the half removes just that link
+    const saved = ev('JSON.stringify(queue)');
+    ev("queue = []; cursor = 0; refresh()"); frame();
+    ev("setTool('miner')"); click(8, 5); ev("setTool('belt')"); drag(8, 7, 17, 9); assert.strictEqual(ev('queue[1].from'), -1);
+    click(3, 3); assert.strictEqual(ev('queue.length'), 2, 'a click alone builds no belt');
+    drag(8, 6, 9, 7); assert.strictEqual(ev('queue.length'), 3, ev('msg')); assert.strictEqual(ev('res.log[2].tick'), 0);
+    drag(8, 6, 9, 7); assert.strictEqual(ev('queue.length'), 3, 'already connected');
+    assert(/From: miner<br>To: hub/.test(ev(`stateAt(5), beltEnds(ghosts, ${7 * 36 + 9})`)));
+    ev(`queue = ${saved}; cursor = queue.length; refresh()`); frame();
+  }
   const before = ev('res.finish'); ev('reorder(11, 9)'); assert.strictEqual(ev('delta'), ev('res.finish') - before);
   ev('setCursor(5, 4)'); ev("setTool('solar')"); click(2, 18); assert.strictEqual(ev('queue[5].t'), 'solar', 'inserts mid-queue'); assert.strictEqual(ev('cursor'), 6);
   ev("setTool('remove')"); els.map.onpointermove(e(2, 18)); frame();

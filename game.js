@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id);
 const COL = { belt: '#6d797c', miner: '#c98a4b', drill: '#e8a63c', furnace: '#b8574a', arc: '#d970a8', gen: '#7f8fd6', solar: '#4aa3c7', remove: '#ef7d6b' };
 const ITEM = { [S.ORE]: '#5fb0d9', [S.PLATE]: '#f2f4f3', [S.COAL]: '#0b0d0e' };
 const TOOLS = ['select', 'belt', 'miner', 'furnace', 'drill', 'arc', 'gen', 'solar', 'remove'];
-const KEY = 'build-order-v1';
+const KEY = 'build-order-v2';
 const fmt = t => { const s = t / TPS, m = Math.floor(s / 60); return m + ':' + (s - m * 60).toFixed(1).padStart(4, '0'); };
 
 let queue = [], cursor = 0;         // new orders are inserted at `cursor`
@@ -80,7 +80,7 @@ function info() {
   if (msg && performance.now() - msgT < 3000) { el.textContent = msg; el.className = 'bad'; return; }
   el.className = '';
   el.textContent = tool === 'select' ? 'Click a building to find its order. Drag a machine to move it. Right-click with any tool deletes an order.'
-    : `${DEFS[tool].cost ? DEFS[tool].cost + ' plates' + (tool === 'belt' ? ' per tile, +4 to hop over another belt. ' : '. ') : ''}${DEFS[tool].desc}`;
+    : `${DEFS[tool].cost ? DEFS[tool].cost + (tool === 'belt' ? ' plate' : ' plates') + (tool === 'belt' ? ' from one tile to the next, +4 to hop over another belt. ' : '. ') : ''}${DEFS[tool].desc}`;
 }
 function drawTools() {
   $('tools').innerHTML = '';
@@ -130,7 +130,7 @@ function drawList() {
     r.className = 'row' + (!l || l.blocked ? ' err' : ''); r.draggable = true; r.tabIndex = 0;
     if (i === sel) r.style.background = '#3a454a';
     const val = v == null ? '' : v === Infinity ? '<span title="Without this you never reach the goal">vital</span>' : v >= 0 ? `<span class="good">${(v / TPS).toFixed(1)}s</span>` : `<span class="bad" title="You would be faster without this">${(v / TPS).toFixed(1)}s</span>`;
-    r.innerHTML = `<span class="n">${i + 1}</span><span class="sw" style="background:${COL[it.t]}"></span><span class="name">${DEFS[it.t].name}${it.t === 'belt' ? ' ×' + it.path.length : ''}</span><span class="t">${!l ? 'never' : l.blocked ? 'blocked' : fmt(l.tick)}</span><span class="v">${val}</span><button title="Delete order">×</button>`;
+    r.innerHTML = `<span class="n">${i + 1}</span><span class="sw" style="background:${COL[it.t]}"></span><span class="name">${DEFS[it.t].name}${it.t === 'belt' && l && l.len ? ' ×' + l.len : ''}</span><span class="t">${!l ? 'never' : l.blocked ? 'blocked' : fmt(l.tick)}</span><span class="v">${val}</span><button title="Delete order">×</button>`;
     if (!l) r.title = whyNever(i); else if (l.blocked) r.title = l.blocked;
     r.onclick = () => setCursor(i + 1, i);
     r.onkeydown = e => {
@@ -172,6 +172,7 @@ function resize() {
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   const t = $('tl'); t.width = t.clientWidth * dpr; t.height = t.clientHeight * dpr; t.getContext('2d').setTransform(dpr, 0, 0, dpr, 0, 0);
 }
+const DX = [1, 0, -1, 0], DY = [0, 1, 0, -1];
 const cx = c => (c % W + .5) * Z, cy = c => ((c / W | 0) + .5) * Z;
 function rr(x, y, w, h, r) { g.beginPath(); g.roundRect(x, y, w, h, r); }
 
@@ -195,23 +196,55 @@ function drawMachine(t, x, y, m) {
     g.beginPath(); g.arc(px + s - 5 * k, py + 5 * k, 5 * k, 0, 7); g.fill(); g.stroke();
   }
 }
-function drawBelt(c, to, base) {
-  const x = c % W, y = c / W | 0;
-  if (base) { g.fillStyle = '#3b4548'; g.fillRect(x * Z + 1, y * Z + 1, Z - 2, Z - 2); }
-  if (to < 0) return;
-  const dx = Math.sign(to % W - x), dy = Math.sign((to / W | 0) - y);
-  g.strokeStyle = '#879497'; g.lineWidth = Math.max(1, Z * .08); g.beginPath();
-  const a = cx(c) + dx * Z * .3, b = cy(c) + dy * Z * .3, q = Z * .2;
-  g.moveTo(a - dx * q - dy * q, b - dy * q - dx * q); g.lineTo(a, b); g.lineTo(a - dx * q + dy * q, b - dy * q + dx * q); g.stroke();
+// A belt tile is a pad plus one half segment per link: edge to centre for a source, centre to edge for a destination.
+function drawPad(c) {
+  g.fillStyle = '#2f383b'; g.fillRect((c % W) * Z + 1, (c / W | 0) * Z + 1, Z - 2, Z - 2);
+  g.fillStyle = '#56666b'; g.fillRect(cx(c) - Z * .28, cy(c) - Z * .28, Z * .56, Z * .56);
+}
+function drawHalf(c, o, col) {
+  const d = S.side(c, o);
+  g.strokeStyle = col || '#56666b'; g.lineWidth = Z * .56; g.beginPath(); g.moveTo(cx(c), cy(c)); g.lineTo(cx(c) + DX[d] * Z * .5, cy(c) + DY[d] * Z * .5); g.stroke();
+}
+function chevron(x, y, d, col) {
+  const q = Z * .15, dx = DX[d], dy = DY[d]; x += dx * q / 2; y += dy * q / 2;
+  g.strokeStyle = col || '#c3cfd0'; g.lineWidth = Math.max(1.2, Z * .08); g.beginPath();
+  g.moveTo(x - dx * q - dy * q, y - dy * q - dx * q); g.lineTo(x, y); g.lineTo(x - dx * q + dy * q, y - dy * q + dx * q); g.stroke();
+}
+// Where goods pass between a machine and a belt, the hub or another machine.
+function drawPort(a, b) {
+  const d = S.side(a, b), dx = DX[d], dy = DY[d], x = cx(a) + dx * Z * .5, y = cy(a) + dy * Z * .5, q = Z * .24;
+  g.fillStyle = '#f0b84a'; g.strokeStyle = '#15191b'; g.lineWidth = 1.5; g.beginPath();
+  g.moveTo(x + dx * q, y + dy * q); g.lineTo(x - dx * q - dy * q * 1.2, y - dy * q - dx * q * 1.2); g.lineTo(x - dx * q + dy * q * 1.2, y - dy * q + dx * q * 1.2); g.closePath(); g.fill(); g.stroke();
 }
 // Drawn after all belts, or the belt being crossed would paint over it.
-function drawBridge(c, to) {
-  if (to < 0 || !S.isJump(c, to)) return;
+function drawBridge(a, b) {
+  if (!S.isJump(a, b)) return;
   g.strokeStyle = '#f0b84aaa'; g.lineWidth = Z * .2; g.setLineDash([Z * .25, Z * .2]);
-  g.beginPath(); g.moveTo(cx(c), cy(c)); g.lineTo(cx(to), cy(to)); g.stroke(); g.setLineDash([]);
+  g.beginPath(); g.moveTo(cx(a), cy(a)); g.lineTo(cx(b), cy(b)); g.stroke(); g.setLineDash([]);
 }
-function drawOrder(it, w) {
-  if (it.t === 'belt') for (const f of [drawBelt, drawBridge]) it.path.forEach((c, i) => f(c, i + 1 < it.path.length ? it.path[i + 1] : it.end, true));
+// pads: belt cells to draw, pipes: links, isBelt: which ends of a link are belts
+function drawBelts(pads, pipes, isBelt, col) {
+  pads.forEach(drawPad);
+  for (const [a, b] of pipes) { if (isBelt(a)) drawHalf(a, b, col); if (isBelt(b)) drawHalf(b, a, col); }
+  for (const [a, b] of pipes) {
+    const d = S.side(a, b), dx = DX[d] * Z * .27, dy = DY[d] * Z * .27;
+    if (isBelt(a)) chevron(cx(a) + dx, cy(a) + dy, d);
+    if (isBelt(b)) chevron(cx(b) - dx, cy(b) - dy, d);
+  }
+  for (const [a, b] of pipes) drawBridge(a, b);
+}
+const drawPorts = (pipes, isBelt) => { for (const [a, b] of pipes) if (!isBelt(a) || !isBelt(b)) drawPort(a, b); };
+// Links of an order; anything at its two ends that is not a machine or the hub is a belt.
+function drawBeltOrder(it, w, col) {
+  const pipes = S.pipesOf(it), isBelt = c => it.path.includes(c) || w.topo.occ[c] === S.OBELT;
+  drawBelts(it.path.filter(c => w.topo.occ[c] === S.EMPTY), pipes, isBelt, col); drawPorts(pipes, isBelt);
+}
+function outline(c, w, col) {
+  const o = w.topo.occ[c], m = o >= S.OM && w.machines[o - S.OM], [x, y, s] = m ? [m.x, m.y, 2] : o === S.OHUB ? [S.HUB.x, S.HUB.y, S.HUB.s] : [c % W, c / W | 0, 1];
+  g.strokeStyle = col; g.lineWidth = 2.5; g.strokeRect(x * Z, y * Z, s * Z, s * Z);
+}
+function drawOrder(it, ok) {
+  if (it.t === 'belt') drawBeltOrder(it, layout, ok ? '#8a7440' : '#8a4038');
   else if (it.t === 'remove') { g.fillStyle = '#ef7d6b44'; g.strokeStyle = COL.remove; g.lineWidth = 2; g.fillRect(it.x * Z, it.y * Z, (it.x1 - it.x + 1) * Z, (it.y1 - it.y + 1) * Z); g.strokeRect(it.x * Z, it.y * Z, (it.x1 - it.x + 1) * Z, (it.y1 - it.y + 1) * Z); }
   else drawMachine(it.t, it.x, it.y);
 }
@@ -228,38 +261,50 @@ function draw() {
   }
   // queued but not built yet
   g.globalAlpha = .28;
-  for (let c = 0; c < W * H; c++) if (ghosts.belt[c] && !occ[c]) drawBelt(c, ghosts.next[c], true);
+  const cells = [...w.belt.keys()], isBelt = c => w.belt[c], ghostBelt = c => ghosts.belt[c];
+  const built = new Set(w.topo.pipes.map(p => p.join())), later = ghosts.topo.pipes.filter(p => !built.has(p.join()));
+  drawBelts(cells.filter(c => ghosts.belt[c] && !occ[c]), later.filter(p => !p.some(isBelt)), ghostBelt);
   for (const m of ghosts.machines) if (!occ[m.y * W + m.x]) drawMachine(m.t, m.x, m.y);
   g.globalAlpha = 1;
   // hub
   const hb = S.HUB; g.fillStyle = '#4f8f6b'; rr(hb.x * Z + 1, hb.y * Z + 1, hb.s * Z - 2, hb.s * Z - 2, 6); g.fill();
   g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = `600 ${Z * .75}px system-ui`; g.fillText('HUB', (hb.x + 1.5) * Z, (hb.y + 1.5) * Z);
   // belts and items
-  for (let c = 0; c < W * H; c++) if (w.belt[c]) { drawBelt(c, w.next[c], true); if (w.alt[c] >= 0) drawBelt(c, w.alt[c], false); }
-  for (let c = 0; c < W * H; c++) {
-    if (w.belt[c]) { drawBridge(c, w.next[c]); drawBridge(c, w.alt[c]); }
-    else if (ghosts.belt[c] && !occ[c]) { g.globalAlpha = .6; drawBridge(c, ghosts.next[c]); g.globalAlpha = 1; }
+  drawBelts(cells.filter(isBelt), w.topo.pipes, isBelt);
+  g.globalAlpha = .4; drawBelts([], later.filter(p => p.some(isBelt)), ghostBelt); g.globalAlpha = 1;
+  for (const c of cells) if (w.belt[c] && !w.topo.flow[c].length && !w.topo.taps[c].length) { // open end
+    g.fillStyle = '#23292b'; g.strokeStyle = '#ef7d6b'; g.lineWidth = Math.max(1.5, Z * .08); g.beginPath(); g.arc(cx(c), cy(c), Z * .15, 0, 7); g.fill(); g.stroke();
   }
   const f = Math.min(1, (((w.tick - 1) & 1) + (head - Math.floor(head)) + (w.tick ? 0 : 1)) / 2);
   const item = (t, x, y) => { g.fillStyle = ITEM[t]; g.strokeStyle = t === S.COAL ? '#8b9699' : '#0007'; g.lineWidth = 1; g.beginPath(); if (t === S.PLATE) g.rect(x - Z * .19, y - Z * .13, Z * .38, Z * .26); else g.arc(x, y, Z * .17, 0, 7); g.fill(); g.stroke(); };
   for (let c = 0; c < W * H; c++) {
     if (!w.belt[c]) continue;
+    const F = w.topo.flow[c], to = F.length ? F[w.rr[c] % F.length] : w.topo.taps[c].length ? w.out[c].find(n => occ[n] >= S.OM) : -1;
     const mid = (a, b) => b < 0 ? [cx(a), cy(a)] : [(cx(a) + cx(b)) / 2, (cy(a) + cy(b)) / 2];
-    if (w.s1[c]) { const [x, y] = mid(c, w.next[c]), k = w.mv[c] & 2 ? f : 1; item(w.s1[c], cx(c) + (x - cx(c)) * k, cy(c) + (y - cy(c)) * k); }
+    if (w.s1[c]) { const [x, y] = mid(c, F.length > 1 || to < 0 ? -1 : to), k = w.mv[c] & 2 ? f : 1; item(w.s1[c], cx(c) + (x - cx(c)) * k, cy(c) + (y - cy(c)) * k); }
     if (w.s0[c]) { let x = cx(c), y = cy(c); if (w.mv[c] & 1 && w.from[c] >= 0) { const [a, b] = mid(w.from[c], c); x = a + (x - a) * f; y = b + (y - b) * f; } item(w.s0[c], x, y); }
   }
   for (const m of w.machines) drawMachine(m.t, m.x, m.y, m);
+  g.globalAlpha = .4; drawPorts(later, ghostBelt); g.globalAlpha = 1;
+  drawPorts(w.topo.pipes, isBelt); for (const [a, b] of w.topo.touch) drawPort(a, b);
   // selection
   if (sel >= 0 && queue[sel]) {
     const it = queue[sel]; g.strokeStyle = '#f0b84a'; g.lineWidth = 2;
-    if (it.t === 'belt') for (const c of it.path) g.strokeRect((c % W) * Z + 1, (c / W | 0) * Z + 1, Z - 2, Z - 2);
+    if (it.t === 'belt') {
+      for (const c of it.path) g.strokeRect((c % W) * Z + 1, (c / W | 0) * Z + 1, Z - 2, Z - 2);
+      if (!it.path.length) for (const [a, b] of S.pipesOf(it)) g.strokeRect((Math.min(a % W, b % W)) * Z, Math.min(a / W | 0, b / W | 0) * Z, (Math.abs(a % W - b % W) + 1) * Z, (Math.abs((a / W | 0) - (b / W | 0)) + 1) * Z);
+    }
     else if (it.t !== 'remove') g.strokeRect(it.x * Z, it.y * Z, 2 * Z, 2 * Z);
   }
   // placement preview
   const p = preview();
   if (p) {
-    g.globalAlpha = .75; drawOrder(p.it); g.globalAlpha = 1;
+    g.globalAlpha = .75; drawOrder(p.it, p.ok); g.globalAlpha = 1;
     if (!p.ok && p.it.t !== 'belt' && p.it.t !== 'remove') { g.fillStyle = '#ff5a4577'; g.fillRect(p.it.x * Z, p.it.y * Z, 2 * Z, 2 * Z); }
+  }
+  if (tool === 'belt' && hover) { // what the belt will connect
+    if (drag) outline(drag.c, layout, '#7ccf8a');
+    if (!drag || hover.c !== drag.c) outline(hover.c, layout, drag ? (p && p.ok ? '#f0b84a' : '#ef7d6b') : '#7ccf8a');
   }
   tooltip(w, p); syncList(w.tick);
   $('stock').textContent = w.stock.toLocaleString();
@@ -276,9 +321,9 @@ function preview() {
   if (drag && drag.kind === 'move') { const it = { ...queue[drag.i], x: hover.x - drag.dx, y: hover.y - drag.dy }; return { it, ok: true }; }
   if (tool === 'select') return null;
   if (tool === 'belt') {
-    const from = drag ? drag.c : hover.c, key = from + ',' + hover.c + ',' + token + ',' + cursor;
-    if (!drag && layout.topo.occ[hover.c] !== S.EMPTY) return null;
-    if (key !== routeKey) { routeKey = key; routeVal = S.route(layout, from, hover.c, avoidMask()); }
+    if (!drag) return null;
+    const key = drag.c + ',' + hover.c + ',' + token + ',' + cursor;
+    if (key !== routeKey) { routeKey = key; routeVal = S.route(layout, drag.c, hover.c, avoidMask()); }
     return routeVal && { it: routeVal, ...S.check(layout, routeVal) };
   }
   if (tool === 'remove') {
@@ -288,17 +333,36 @@ function preview() {
   const it = { t: tool, x: Math.max(0, Math.min(W - 2, hover.x)), y: Math.max(0, Math.min(H - 2, hover.y)) };
   return { it, ...S.check(layout, it) };
 }
-const STATUS = { ok: 'Working', idle: 'Just built', ore: 'Waiting for ore', coal: 'Waiting for coal', full: 'Output blocked: no free belt space', nohub: 'Holding its plates: needs a belt that leads to the hub', power: 'Slowed: not enough power' };
+const nameAt = (w, c) => { const o = w.topo.occ[c]; return o === S.EMPTY ? 'open ground' : o === S.OBELT ? 'belt' : o === S.OHUB ? 'hub' : DEFS[w.machines[o - S.OM].t].name.toLowerCase(); };
+function noRoute(a, b) {
+  const o = layout.topo.occ;
+  if (a === b || (o[a] >= S.OM && o[a] === o[b])) return 'Drag from a source to a destination.';
+  if (o[a] === S.OHUB) return 'Nothing comes out of the hub. Drag towards it.';
+  return 'No route there, or the two are already connected.';
+}
+// Everything a belt is fed by and leads to, following its links both ways.
+function beltEnds(w, c) {
+  const walk = (i, j) => {
+    const seen = new Set([c]), ends = new Map();
+    for (const x of seen) for (const p of w.topo.pipes) if (p[i] === x) { if (w.belt[p[j]]) seen.add(p[j]); else ends.set(w.topo.occ[p[j]], nameAt(w, p[j])); }
+    const n = {}; for (const v of ends.values()) n[v] = (n[v] || 0) + 1;
+    return Object.keys(n).map(k => k + (n[k] > 1 ? ' ×' + n[k] : '')).join(', ');
+  };
+  return `<b>Belt</b><br>From: ${walk(1, 0) || 'nothing yet'}<br>To: ${walk(0, 1) || 'nothing yet, drag from it to connect'}`;
+}
+const STATUS = { ok: 'Working', idle: 'Just built', ore: 'Waiting for ore', coal: 'Waiting for coal', full: 'Output blocked: no free belt space', noout: 'Output not connected: drag a belt from it to a destination', power: 'Slowed: not enough power' };
 function tooltip(w, p) {
   const el = $('tip'); if (!hover) { el.style.display = 'none'; return; }
   const o = w.topo.occ[hover.c]; let s = '';
   if (p && !(drag && drag.kind === 'move')) {
     if (p.it.t === 'belt' ? drag : p.it.t === 'remove' ? p.ok : o === S.EMPTY || p.upgrade) {
-      s = p.ok ? (p.cost < 0 ? `Refund ${-p.cost}` : `${p.cost} plates`) : p.why;
+      s = p.ok ? (p.cost < 0 ? `Refund ${-p.cost}` : `${p.cost} plate${p.cost === 1 ? '' : 's'}`) : p.why;
       if (DEFS[p.it.t].group === 'mine' && p.ok) { const u = S.oreUnder(p.it.x, p.it.y); s += `<br>${u.tiles} of 4 tiles on ${u.item === S.ORE ? 'iron ore' : 'coal'}`; }
     }
   }
-  if (!s && !drag && o >= S.OM) {
+  if (tool === 'belt' && drag && hover.c !== drag.c) s = p ? `${nameAt(layout, drag.c)} → ${nameAt(layout, hover.c)}<br>${s}` : noRoute(drag.c, hover.c);
+  if (!s && !drag && o === S.OBELT) s = beltEnds(w, hover.c);
+  else if (!s && !drag && o >= S.OM) {
     const m = w.machines[o - S.OM], age = w.tick - m.born;
     s = `<b>${DEFS[m.t].name}</b><br>${STATUS[m.st]}`;
     if (m.t !== 'solar' && age > 0) s += `<br>Busy ${Math.round(m.busy / 10 / age)}% of the time so far`;
@@ -317,6 +381,12 @@ function pos(e) {
   return { x, y, px, py, c: y * W + x };
 }
 function orderAt(c) { // prefer what is visible now, then ghosts
+  // near the edge of a belt tile, the order that made the link on that side
+  const x = hover.px / Z - c % W - .5, y = hover.py / Z - (c / W | 0) - .5;
+  if (Math.max(Math.abs(x), Math.abs(y)) > .25 && ghosts.belt[c]) {
+    const d = Math.abs(x) > Math.abs(y) ? (x > 0 ? 0 : 2) : y > 0 ? 1 : 3;
+    for (let i = queue.length - 1; i >= 0; i--) if (queue[i].t === 'belt' && S.pipesOf(queue[i]).some(([a, b]) => (a === c && S.side(a, b) === d) || (b === c && S.side(b, a) === d))) return i;
+  }
   for (const w of [stateAt(head), ghosts]) {
     const o = w.topo.occ[c];
     if (o === S.OBELT) return w.src[c]; if (o >= S.OM) return w.machines[o - S.OM].qi;
@@ -347,7 +417,7 @@ cv.onpointerup = e => {
     const c = S.check(S.layoutAt(q, d.i), p.it); if (!c.ok) return flash(c.why);
     edit(() => { queue[d.i] = p.it; }); return;
   }
-  if (p) insert(p.it); else if (tool === 'belt') flash('No route there.');
+  if (p) insert(p.it); else if (tool === 'belt') flash(noRoute(d.c, hover.c));
 };
 cv.onpointercancel = () => { drag = null; };
 
@@ -398,7 +468,7 @@ window.onkeydown = e => {
 };
 window.onresize = resize;
 
-const EXAMPLE = [{"t":"miner","x":8,"y":6},{"t":"belt","path":[190,226,262,298,334],"end":370},{"t":"belt","path":[334,335,336,337,338,339,340],"end":341},{"t":"miner","x":11,"y":14},{"t":"belt","path":[479,443,407,371],"end":335},{"t":"furnace","x":12,"y":7},{"t":"miner","x":8,"y":4},{"t":"belt","path":[641,605,569,533,497,461,425,389],"end":353},{"t":"belt","path":[389,388,387,386,385,384,383,382,381,380],"end":379},{"t":"belt","path":[206,242,278,314,350],"end":386},{"t":"miner","x":27,"y":14},{"t":"miner","x":27,"y":4},{"t":"furnace","x":24,"y":8},{"t":"miner","x":27,"y":16},{"t":"miner","x":30,"y":14},{"t":"furnace","x":24,"y":11},{"t":"miner","x":30,"y":16},{"t":"furnace","x":22,"y":8},{"t":"furnace","x":22,"y":11}];
+const EXAMPLE = [{"t":"miner","x":8,"y":6},{"t":"belt","from":261,"path":[262,298,334],"end":-1},{"t":"belt","from":-1,"path":[334,335,336,337,338,339,340],"end":341},{"t":"miner","x":11,"y":14},{"t":"belt","from":515,"path":[479,443,407,371],"end":335},{"t":"furnace","x":12,"y":7},{"t":"belt","from":-1,"path":[336],"end":300},{"t":"belt","from":301,"path":[],"end":337},{"t":"miner","x":8,"y":4},{"t":"belt","from":189,"path":[190,226],"end":262},{"t":"belt","from":-1,"path":[641,605,569,533,497,461,425,389],"end":-1},{"t":"belt","from":-1,"path":[389,388,387,386,385,384,383,382,381,380],"end":379},{"t":"belt","from":-1,"path":[206,242,278,314,350],"end":386},{"t":"miner","x":27,"y":14},{"t":"belt","from":532,"path":[],"end":533},{"t":"miner","x":27,"y":4},{"t":"belt","from":207,"path":[],"end":206},{"t":"furnace","x":24,"y":8},{"t":"belt","from":-1,"path":[385],"end":349},{"t":"belt","from":348,"path":[],"end":384},{"t":"miner","x":27,"y":16},{"t":"belt","from":604,"path":[],"end":605},{"t":"miner","x":30,"y":14},{"t":"belt","from":534,"path":[],"end":533},{"t":"furnace","x":24,"y":11},{"t":"belt","from":-1,"path":[385],"end":421},{"t":"belt","from":420,"path":[],"end":384},{"t":"miner","x":30,"y":16},{"t":"belt","from":606,"path":[],"end":605},{"t":"furnace","x":22,"y":8},{"t":"belt","from":-1,"path":[383],"end":347},{"t":"belt","from":346,"path":[],"end":382},{"t":"furnace","x":22,"y":11},{"t":"belt","from":-1,"path":[383],"end":419},{"t":"belt","from":418,"path":[],"end":382}];
 
 let last = 0;
 function frame(t) {
