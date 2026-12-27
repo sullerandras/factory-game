@@ -38,6 +38,14 @@ const click = (x, y, btn) => drag(x, y, x, y, btn), types = () => ev("queue.map(
     ev(`head=${t}; playing=false`); frame();
     assert.strictEqual(ev("rows.filter(r => !r.classList.on.future).length"), ev('world.qi'), 'faded rows at ' + t);
   }
+  { // pivot: clear everything after the playhead, then undo
+    const n = ev('queue.length'), fin = ev('res.finish'), best = ev('best.finish');
+    ev('head=400'); frame(); const k = ev('world.qi'), stock = ev('world.stock'); assert(k > 0 && k < n);
+    els.cut.onclick(); frame();
+    assert.strictEqual(ev('queue.length'), k); assert.strictEqual(ev('cursor'), k); assert(els.cut.disabled);
+    assert.strictEqual(ev('world.tick'), 400); assert(ev('world.stock') >= stock); assert.strictEqual(ev('best.finish'), best);
+    els.undo.onclick(); frame(); assert.strictEqual(ev('queue.length'), n); assert.strictEqual(ev('res.finish'), fin);
+  }
   const before = ev('res.finish'); ev('reorder(11, 9)'); assert.strictEqual(ev('delta'), ev('res.finish') - before);
   ev('setCursor(5, 4)'); ev("setTool('solar')"); click(2, 18); assert.strictEqual(ev('queue[5].t'), 'solar', 'inserts mid-queue'); assert.strictEqual(ev('cursor'), 6);
   ev("setTool('remove')"); els.map.onpointermove(e(2, 18)); frame();

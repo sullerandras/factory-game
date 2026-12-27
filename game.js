@@ -100,6 +100,9 @@ function syncList(tick) {
   if (n === builtShown) return;
   const follow = builtShown >= 0 && (playing || seeking);
   builtShown = n;
+  const later = queue.length - n;
+  $('cut').disabled = !later;
+  $('cut').textContent = later ? `Clear ${later} later order${later > 1 ? 's' : ''}` : 'No later orders to clear';
   rows.forEach((r, i) => r.classList.toggle('future', !isBuilt(i, tick)));
   if (follow && rows.length) rows[Math.max(0, n - 1)].scrollIntoView({ block: 'nearest' });
 }
@@ -364,6 +367,11 @@ $('undo').onclick = () => swap(undo, redo); $('redo').onclick = () => swap(redo,
 const load = q => edit(() => { queue = copy(q); cursor = queue.length; sel = -1; });
 $('loadbest').onclick = () => best ? load(best.queue) : flash('Finish a run first.');
 $('clear').onclick = () => { load([]); head = 0; };
+// Pivot: keep what stands at the playhead, drop the rest, carry on from there.
+$('cut').onclick = () => {
+  const k = stateAt(head).qi; if (k >= queue.length) return;
+  playing = false; edit(() => { queue.length = k; cursor = k; sel = -1; });
+};
 $('example').onclick = () => { load(EXAMPLE); head = 0; playing = true; };
 window.onkeydown = e => {
   const mod = e.ctrlKey || e.metaKey;
