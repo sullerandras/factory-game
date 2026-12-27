@@ -64,6 +64,15 @@ const click = (x, y, btn) => drag(x, y, x, y, btn), types = () => ev("queue.map(
     c.onkeydown({ key: '0' }); assert.strictEqual(ev('tool'), 'remove');
     ev(`queue = ${saved}; cursor = queue.length; refresh()`); frame();
   }
+  { // the row under the pointer is highlighted on the map, also while dragging
+    const at = i => ev(`rows[${i}]`), noop = { preventDefault() {}, relatedTarget: null };
+    at(2).contains = x => x === 'child';
+    at(2).onmouseenter(); frame(); assert.strictEqual(ev('hot'), 2); at(2).onmouseleave(); assert.strictEqual(ev('hot'), -1);
+    at(2).ondragover(noop); frame(); assert.strictEqual(ev('hot'), 2);
+    at(2).ondragleave({ relatedTarget: 'child' }); assert.strictEqual(ev('hot'), 2, 'still on the row');
+    at(2).ondragleave(noop); assert.strictEqual(ev('hot'), -1);
+    for (let i = 0; i < ev('queue.length'); i++) { at(i).onmouseenter(); frame(); } ev('hot = -1');
+  }
   const before = ev('res.finish'); ev('reorder(11, 9)'); assert.strictEqual(ev('delta'), ev('res.finish') - before);
   ev('setCursor(5, 4)'); ev("setTool('solar')"); click(2, 18); assert.strictEqual(ev('queue[5].t'), 'solar', 'inserts mid-queue'); assert.strictEqual(ev('cursor'), 6);
   ev("setTool('remove')"); els.map.onpointermove(e(2, 18)); frame();

@@ -112,9 +112,9 @@ function syncList(tick) {
   rows.forEach((r, i) => r.classList.toggle('future', !isBuilt(i, tick)));
   if (follow && rows.length) rows[Math.max(0, n - 1)].scrollIntoView({ block: 'nearest' });
 }
-let dragRow = -1;
+let dragRow = -1, hot = -1; // hot: order whose row is under the pointer, highlighted on the map
 function drawList() {
-  const el = $('list'), top = el.scrollTop; el.innerHTML = ''; rows = []; builtShown = -1;
+  const el = $('list'), top = el.scrollTop; el.innerHTML = ''; rows = []; builtShown = hot = -1;
   const mark = k => {
     if (k !== cursor) return;
     const d = document.createElement('div'); d.className = 'ins'; el.append(d);
@@ -139,8 +139,14 @@ function drawList() {
     };
     r.querySelector('button').onclick = e => { e.stopPropagation(); removeOrder(i); };
     r.ondragstart = e => { dragRow = i; e.dataTransfer.setData('text/plain', i); };
-    r.ondragover = e => { e.preventDefault(); r.classList.add('over'); };
-    r.ondragleave = () => r.classList.remove('over');
+    r.onmouseenter = () => { hot = i; };
+    r.onmouseleave = () => { if (hot === i) hot = -1; };
+    r.ondragover = e => { e.preventDefault(); hot = i; r.classList.add('over'); }; // no mouse events during a drag
+    r.ondragleave = e => {
+      if (r.contains(e.relatedTarget)) return; // only moved onto a child of the row
+      r.classList.remove('over'); if (hot === i) hot = -1;
+    };
+    r.ondragend = () => { hot = -1; };
     r.ondrop = e => { e.preventDefault(); e.stopPropagation(); reorder(dragRow, i); };
     el.append(r); rows.push(r); mark(i + 1);
   });
@@ -243,6 +249,16 @@ function outline(c, w, col) {
   const o = w.topo.occ[c], m = o >= S.OM && w.machines[o - S.OM], [x, y, s] = m ? [m.x, m.y, 2] : o === S.OHUB ? [S.HUB.x, S.HUB.y, S.HUB.s] : [c % W, c / W | 0, 1];
   g.strokeStyle = col; g.lineWidth = 2.5; g.strokeRect(x * Z, y * Z, s * Z, s * Z);
 }
+// Box around everything an order places or, for a demolish order, clears.
+function outlineOrder(it, col, fill) {
+  const box = (x, y, w, h) => { if (fill) { g.fillStyle = fill; g.fillRect(x * Z, y * Z, w * Z, h * Z); } g.strokeRect(x * Z, y * Z, w * Z, h * Z); };
+  g.strokeStyle = col; g.lineWidth = fill ? 3 : 2;
+  if (S.isLine(it)) {
+    for (const c of it.path) box(c % W, c / W | 0, 1, 1);
+    if (!it.path.length) for (const [a, b] of S.pipesOf(it)) box(Math.min(a % W, b % W), Math.min(a / W | 0, b / W | 0), Math.abs(a % W - b % W) + 1, Math.abs((a / W | 0) - (b / W | 0)) + 1);
+  } else if (it.t === 'remove') box(it.x, it.y, it.x1 - it.x + 1, it.y1 - it.y + 1);
+  else box(it.x, it.y, 2, 2);
+}
 function drawOrder(it, ok) {
   if (S.isLine(it)) drawBeltOrder(it, layout, ok ? '#8a7440' : '#8a4038');
   else if (it.t === 'remove') { g.fillStyle = '#ef7d6b44'; g.strokeStyle = COL.remove; g.lineWidth = 2; g.fillRect(it.x * Z, it.y * Z, (it.x1 - it.x + 1) * Z, (it.y1 - it.y + 1) * Z); g.strokeRect(it.x * Z, it.y * Z, (it.x1 - it.x + 1) * Z, (it.y1 - it.y + 1) * Z); }
@@ -287,15 +303,9 @@ function draw() {
   for (const m of w.machines) drawMachine(m.t, m.x, m.y, m);
   g.globalAlpha = .4; drawPorts(later, ghostBelt); g.globalAlpha = 1;
   drawPorts(w.topo.pipes, isBelt); for (const [a, b] of w.topo.touch) drawPort(a, b);
-  // selection
-  if (sel >= 0 && queue[sel]) {
-    const it = queue[sel]; g.strokeStyle = '#f0b84a'; g.lineWidth = 2;
-    if (S.isLine(it)) {
-      for (const c of it.path) g.strokeRect((c % W) * Z + 1, (c / W | 0) * Z + 1, Z - 2, Z - 2);
-      if (!it.path.length) for (const [a, b] of S.pipesOf(it)) g.strokeRect((Math.min(a % W, b % W)) * Z, Math.min(a / W | 0, b / W | 0) * Z, (Math.abs(a % W - b % W) + 1) * Z, (Math.abs((a / W | 0) - (b / W | 0)) + 1) * Z);
-    }
-    else if (it.t !== 'remove') g.strokeRect(it.x * Z, it.y * Z, 2 * Z, 2 * Z);
-  }
+  // selection, and the row under the pointer in the order list
+  if (sel >= 0 && queue[sel] && queue[sel].t !== 'remove') outlineOrder(queue[sel], '#f0b84a');
+  if (hot >= 0 && queue[hot]) outlineOrder(queue[hot], '#fff', '#ffffff40');
   // placement preview
   const p = preview();
   if (p) {
