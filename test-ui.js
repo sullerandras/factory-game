@@ -46,6 +46,12 @@ const click = (x, y, btn) => drag(x, y, x, y, btn), types = () => ev("queue.map(
     assert.strictEqual(ev('world.tick'), 400); assert(ev('world.stock') >= stock); assert.strictEqual(ev('best.finish'), best);
     els.undo.onclick(); frame(); assert.strictEqual(ev('queue.length'), n); assert.strictEqual(ev('res.finish'), fin);
   }
+  { // an unaffordable order says what it costs and what you have
+    const saved = ev('JSON.stringify(queue)');
+    ev("queue = []; for (let i = 0; i < 4; i++) queue.push({ t: 'furnace', x: 2 * i, y: 0 }); queue.push({ t: 'arc', x: 0, y: 18 }, { t: 'solar', x: 4, y: 18 }); refresh()"); frame();
+    assert(/costs 50 plates.*only 10 /.test(ev('rows[4].title')), ev('rows[4].title')); assert(/order 5 /.test(ev('rows[5].title')));
+    ev(`queue = ${saved}; refresh()`); frame();
+  }
   const before = ev('res.finish'); ev('reorder(11, 9)'); assert.strictEqual(ev('delta'), ev('res.finish') - before);
   ev('setCursor(5, 4)'); ev("setTool('solar')"); click(2, 18); assert.strictEqual(ev('queue[5].t'), 'solar', 'inserts mid-queue'); assert.strictEqual(ev('cursor'), 6);
   ev("setTool('remove')"); els.map.onpointermove(e(2, 18)); frame();

@@ -62,8 +62,14 @@ function insert(it) {
   const l = res.log[cursor - 1];
   if (l && l.tick != null) head = Math.min(l.tick + 1, res.end);
   else if (l && l.blocked) flash(l.blocked);
-  else flash('This order is queued, but you never earn enough to build it.');
+  else flash(whyNever(cursor - 1));
   sel = cursor - 1; drawList();
+}
+// Orders are built strictly in sequence, so only the first unbuilt one is short of plates.
+function whyNever(i) {
+  const w = res.final;
+  if (i !== w.qi) return `Never built: order ${w.qi + 1} is still waiting for plates.`;
+  return `Never built: costs ${S.check(w, queue[i]).cost} plates, but the run stops with only ${w.stock} in the hub.`;
 }
 let msg = '', msgT = 0;
 function flash(s) { msg = s; msgT = performance.now(); info(); setTimeout(info, 3100); }
@@ -125,7 +131,7 @@ function drawList() {
     if (i === sel) r.style.background = '#3a454a';
     const val = v == null ? '' : v === Infinity ? '<span title="Without this you never reach the goal">vital</span>' : v >= 0 ? `<span class="good">${(v / TPS).toFixed(1)}s</span>` : `<span class="bad" title="You would be faster without this">${(v / TPS).toFixed(1)}s</span>`;
     r.innerHTML = `<span class="n">${i + 1}</span><span class="sw" style="background:${COL[it.t]}"></span><span class="name">${DEFS[it.t].name}${it.t === 'belt' ? ' ×' + it.path.length : ''}</span><span class="t">${!l ? 'never' : l.blocked ? 'blocked' : fmt(l.tick)}</span><span class="v">${val}</span><button title="Delete order">×</button>`;
-    if (l && l.blocked) r.title = l.blocked;
+    if (!l) r.title = whyNever(i); else if (l.blocked) r.title = l.blocked;
     r.onclick = () => setCursor(i + 1, i);
     r.onkeydown = e => {
       if (e.key === 'Enter') setCursor(i + 1, i);
@@ -193,14 +199,19 @@ function drawBelt(c, to, base) {
   const x = c % W, y = c / W | 0;
   if (base) { g.fillStyle = '#3b4548'; g.fillRect(x * Z + 1, y * Z + 1, Z - 2, Z - 2); }
   if (to < 0) return;
-  const jump = S.isJump(c, to), dx = Math.sign(to % W - x), dy = Math.sign((to / W | 0) - y);
-  if (jump) { g.strokeStyle = '#f0b84aaa'; g.lineWidth = Z * .2; g.setLineDash([Z * .25, Z * .2]); g.beginPath(); g.moveTo(cx(c), cy(c)); g.lineTo(cx(to), cy(to)); g.stroke(); g.setLineDash([]); }
+  const dx = Math.sign(to % W - x), dy = Math.sign((to / W | 0) - y);
   g.strokeStyle = '#879497'; g.lineWidth = Math.max(1, Z * .08); g.beginPath();
   const a = cx(c) + dx * Z * .3, b = cy(c) + dy * Z * .3, q = Z * .2;
   g.moveTo(a - dx * q - dy * q, b - dy * q - dx * q); g.lineTo(a, b); g.lineTo(a - dx * q + dy * q, b - dy * q + dx * q); g.stroke();
 }
+// Drawn after all belts, or the belt being crossed would paint over it.
+function drawBridge(c, to) {
+  if (to < 0 || !S.isJump(c, to)) return;
+  g.strokeStyle = '#f0b84aaa'; g.lineWidth = Z * .2; g.setLineDash([Z * .25, Z * .2]);
+  g.beginPath(); g.moveTo(cx(c), cy(c)); g.lineTo(cx(to), cy(to)); g.stroke(); g.setLineDash([]);
+}
 function drawOrder(it, w) {
-  if (it.t === 'belt') it.path.forEach((c, i) => drawBelt(c, i + 1 < it.path.length ? it.path[i + 1] : it.end, true));
+  if (it.t === 'belt') for (const f of [drawBelt, drawBridge]) it.path.forEach((c, i) => f(c, i + 1 < it.path.length ? it.path[i + 1] : it.end, true));
   else if (it.t === 'remove') { g.fillStyle = '#ef7d6b44'; g.strokeStyle = COL.remove; g.lineWidth = 2; g.fillRect(it.x * Z, it.y * Z, (it.x1 - it.x + 1) * Z, (it.y1 - it.y + 1) * Z); g.strokeRect(it.x * Z, it.y * Z, (it.x1 - it.x + 1) * Z, (it.y1 - it.y + 1) * Z); }
   else drawMachine(it.t, it.x, it.y);
 }
@@ -225,6 +236,10 @@ function draw() {
   g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = `600 ${Z * .75}px system-ui`; g.fillText('HUB', (hb.x + 1.5) * Z, (hb.y + 1.5) * Z);
   // belts and items
   for (let c = 0; c < W * H; c++) if (w.belt[c]) { drawBelt(c, w.next[c], true); if (w.alt[c] >= 0) drawBelt(c, w.alt[c], false); }
+  for (let c = 0; c < W * H; c++) {
+    if (w.belt[c]) { drawBridge(c, w.next[c]); drawBridge(c, w.alt[c]); }
+    else if (ghosts.belt[c] && !occ[c]) { g.globalAlpha = .6; drawBridge(c, ghosts.next[c]); g.globalAlpha = 1; }
+  }
   const f = Math.min(1, (((w.tick - 1) & 1) + (head - Math.floor(head)) + (w.tick ? 0 : 1)) / 2);
   const item = (t, x, y) => { g.fillStyle = ITEM[t]; g.strokeStyle = t === S.COAL ? '#8b9699' : '#0007'; g.lineWidth = 1; g.beginPath(); if (t === S.PLATE) g.rect(x - Z * .19, y - Z * .13, Z * .38, Z * .26); else g.arc(x, y, Z * .17, 0, 7); g.fill(); g.stroke(); };
   for (let c = 0; c < W * H; c++) {
