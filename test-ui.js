@@ -33,7 +33,18 @@ const click = (x, y, btn) => drag(x, y, x, y, btn), types = () => ev("queue.map(
   els.example.onclick(); for (let i = 0; i < 200; i++) frame();
   assert(ev('res.finish') > 0 && ev('head') > 0 && ev('playing')); await sleep(900);
   assert.strictEqual(ev('values.filter(v => v != null).length'), ev('queue.length'), 'every order is valued');
-  console.log('example', ev('res.finish') / 10, 'values', ev('values.map(v => v === Infinity ? "vital" : v / 10).join(" ")'));
+  console.log('example', ev('res.finish') / 10, 'values', ev('values.map(v => v.note || (v.gain == null ? "-" : v.gain / 10)).join(" ")'));
+  { // gains ignore later orders and add up to the whole improvement
+    const vals = 'JSON.stringify(values.map(v => [v.gain, v.note]))', all = JSON.parse(ev(vals)), saved = ev('JSON.stringify(queue)');
+    const first = all.findIndex(v => v[1] === 'first income'); assert(first > 0 && all.slice(0, first).every(v => v[0] == null));
+    assert.strictEqual(all.reduce((a, v) => a + v[0], 0), ev(`S.run(queue.slice(0, ${first + 1}), { maxTicks: LONG }).finish - res.finish`));
+    assert(/class="cost"/.test(ev('valueHtml(values[18])')), 'half a road is a cost'); assert(/class="good"/.test(ev('valueHtml(values[19])')), 'completing it pays');
+    assert(/>\+7\.0s</.test(ev('valueHtml(values[18])')) && />−829\.8s</.test(ev('valueHtml(values[19])')), 'signed like the change in finish time');
+    assert(/class="bad"/.test(ev('valueHtml(values[32])')), 'a useless furnace is red');
+    ev('queue = queue.slice(0, 20); refresh()'); await sleep(900);
+    assert.deepStrictEqual(JSON.parse(ev(vals)), all.slice(0, 20));
+    ev(`queue = ${saved}; cursor = queue.length; refresh()`); ev('head = 200; playing = true'); frame();
+  }
   for (const t of [0, 1, 300, 600, 5000]) { // list fading matches what stands on the map
     ev(`head=${t}; playing=false`); frame();
     assert.strictEqual(ev("rows.filter(r => !r.classList.on.future).length"), ev('world.qi'), 'faded rows at ' + t);

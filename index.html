@@ -17,7 +17,7 @@ header { grid-column:1/3; display:flex; gap:26px; align-items:center; padding:10
 .stat b { font-size:19px; font-weight:600; font-variant-numeric:tabular-nums; white-space:nowrap; }
 #finish { color:var(--accent); }
 #delta { font-size:14px; margin-left:6px; }
-.good { color:var(--good); } .bad { color:var(--bad); }
+.good { color:var(--good); } .bad { color:var(--bad); } .cost { color:var(--dim); }
 .grow { flex:1; }
 main { position:relative; min-width:0; min-height:0; display:flex; flex-direction:column; }
 #tools { display:flex; flex-wrap:wrap; gap:6px; padding:10px 12px 6px; }
@@ -67,7 +67,7 @@ footer { grid-column:1/3; display:flex; gap:12px; align-items:center; padding:10
 </main>
 <aside>
   <h2>Build order</h2>
-  <p>Each order is built the moment you can afford it. Green is how many seconds that order saves you, red is how many it costs you.</p>
+  <p>Each order is built the moment you can afford it. The number is how much it changed your finish time at that point, ignoring later orders. Green saves time, grey is a cost that pays off later, red never pays off.</p>
   <p>Regret one? Delete it with × and the whole run is recalculated as if you never built it. Click an order to add new ones right after it.</p>
   <div id="list"></div>
   <div id="qbtns">

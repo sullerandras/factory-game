@@ -35,19 +35,41 @@ function refresh(compare) {
   head = Math.min(head, res.end); world = null;
   values = []; save(); drawList(); hud(); valuate();
 }
-// How much each order is worth: rerun without it. Done in slices to keep the UI live.
+// What each order is worth. gain: finish if you stopped after it against stopping just before it, so later
+// orders never matter and a road pays off at the piece that completes it. drop: how much later you would
+// finish the whole plan without it. Done in slices to keep the UI live.
+const LONG = 200 * 60 * TPS; // early plans are slow but still comparable
 function valuate() {
-  const my = ++token, base = res.finish; let i = 0;
-  if (!base) return;
+  const my = ++token, base = res.finish; let i = 0, prev = null, earned = false;
+  const out = [];
   (function slice() {
     if (my !== token) return;
     const t0 = performance.now();
     while (i < queue.length && performance.now() - t0 < 12) {
-      const r = S.run(queue.filter((_, j) => j !== i));
-      values[i++] = r.finish ? r.finish - base : Infinity;
+      const now = S.run(queue.slice(0, i + 1), { maxTicks: LONG }).finish, v = { gain: null, drop: null, note: '' };
+      if (now && prev) v.gain = prev - now;
+      else if (now) v.note = earned ? 'income back' : 'first income';
+      else if (prev) v.note = 'stalls';
+      if (base) { const r = S.run(queue.filter((_, j) => j !== i)); v.drop = r.finish ? r.finish - base : Infinity; }
+      prev = now; earned = earned || !!now; out[i++] = v;
     }
-    if (i < queue.length) setTimeout(slice, 0); else drawList();
+    if (i < queue.length) setTimeout(slice, 0); else { values = out; drawList(); }
   })();
+}
+// Red is only for costs that never pay off: the finished plan would be faster without the order.
+function valueHtml(v) {
+  if (!v) return '';
+  const secs = t => (Math.abs(t) / TPS).toFixed(Math.abs(t) >= 1000 * TPS ? 0 : 1) + 's';
+  const cls = v.note === 'stalls' || (v.gain < 0 && v.drop < 0) ? 'bad' : v.gain > 0 || v.note ? 'good' : 'cost';
+  const text = v.note || (v.gain == null ? '–' : (v.gain > 0 ? '−' : v.gain < 0 ? '+' : '') + secs(v.gain));
+  const now = v.note === 'stalls' ? 'If you stopped here you would never reach the goal.'
+    : v.note ? 'From here on you would reach the goal.'
+    : v.gain == null ? 'Too early to reach the goal.'
+    : v.gain ? `Right after this order you are on track to finish ${secs(v.gain)} ${v.gain > 0 ? 'sooner' : 'later'} than before it.`
+    : 'No effect on your finish at this point.';
+  const del = v.drop == null ? '' : v.drop === Infinity ? ' Deleting it now: you never reach the goal.'
+    : v.drop ? ` Deleting it now: you finish ${secs(v.drop)} ${v.drop > 0 ? 'later' : 'sooner'}.` : ' Deleting it now changes nothing.';
+  return `<span class="${cls}" title="${now}${del}">${text}</span>`;
 }
 function stateAt(t) {
   t = Math.min(Math.floor(t), res.end);
@@ -126,10 +148,10 @@ function drawList() {
   };
   mark(0);
   queue.forEach((it, i) => {
-    const l = res.log[i], v = values[i], r = document.createElement('div');
+    const l = res.log[i], r = document.createElement('div');
     r.className = 'row' + (!l || l.blocked ? ' err' : ''); r.draggable = true; r.tabIndex = 0;
     if (i === sel) r.style.background = '#3a454a';
-    const val = v == null ? '' : v === Infinity ? '<span title="Without this you never reach the goal">vital</span>' : v >= 0 ? `<span class="good">${(v / TPS).toFixed(1)}s</span>` : `<span class="bad" title="You would be faster without this">${(v / TPS).toFixed(1)}s</span>`;
+    const val = l && l.blocked ? '' : valueHtml(values[i]);
     r.innerHTML = `<span class="n">${i + 1}</span><span class="sw" style="background:${COL[it.t]}"></span><span class="name">${DEFS[it.t].name}${l && l.len ? ' ×' + l.len : ''}</span><span class="t">${!l ? 'never' : l.blocked ? 'blocked' : fmt(l.tick)}</span><span class="v">${val}</span><button title="Delete order">×</button>`;
     if (!l) r.title = whyNever(i); else if (l.blocked) r.title = l.blocked;
     r.onclick = () => setCursor(i + 1, i);
