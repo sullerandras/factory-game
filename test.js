@@ -1,42 +1,6 @@
 // node test.js : rule checks plus hand-written strategies used to judge balance.
 const S = require('./sim.js'), assert = require('assert');
-const at = (x, y) => y * S.W + x;
-function plan(f) {
-  const q = [];
-  const put = (t, x, y) => { const it = { t, x, y }, r = S.check(S.layoutAt(q, q.length), it); assert(r.ok, `${t} ${x},${y}: ${r.why}`); q.push(it); };
-  const belt = (x, y, x1, y1) => { const b = S.route(S.layoutAt(q, q.length), at(x, y), at(x1, y1)); assert(b, `no route ${x},${y}`); const r = S.check(S.layoutAt(q, q.length), b); assert(r.ok, `belt ${x},${y}: ${r.why}`); q.push(b); };
-  f(put, belt); return q;
-}
-const start = (put, belt) => {
-  put('miner', 8, 6); belt(9, 7, 10, 9); belt(10, 9, 17, 9);  // iron line to the hub
-  put('miner', 11, 14); belt(11, 14, 11, 9);                   // coal joins it
-  put('furnace', 12, 7); belt(12, 9, 12, 8); belt(13, 8, 13, 9); // in from the line, plates back onto it
-  put('miner', 8, 4); belt(9, 5, 10, 7);
-};
-// All coal: more cheap miners and furnaces, fed from the big patch.
-const coal = (put, belt) => {
-  start(put, belt);
-  belt(29, 17, 29, 10); belt(29, 10, 19, 10); belt(26, 5, 26, 10);
-  put('miner', 27, 14); belt(28, 14, 29, 14); put('miner', 27, 4); belt(27, 5, 26, 5);
-  put('furnace', 24, 8); belt(25, 10, 25, 9); belt(24, 9, 24, 10);
-  put('miner', 27, 16); belt(28, 16, 29, 16); put('miner', 30, 14); belt(30, 14, 29, 14);
-  put('furnace', 24, 11); belt(25, 10, 25, 11); belt(24, 11, 24, 10);
-  put('miner', 30, 16); belt(30, 16, 29, 16);
-  put('furnace', 22, 8); belt(23, 10, 23, 9); belt(22, 9, 22, 10);
-  put('furnace', 22, 11); belt(23, 10, 23, 11); belt(22, 11, 22, 10);
-};
-// Electric: stay on the starting patch, power from a generator on the coal.
-const electric = (put, belt) => {
-  start(put, belt);
-  put('furnace', 14, 7); belt(14, 9, 14, 8); belt(15, 8, 15, 9); put('gen', 13, 14);
-  put('drill', 8, 6); put('arc', 14, 7); put('drill', 8, 4);
-};
-// Both: electric start patch, then the big patch.
-const mixed = (put, belt) => {
-  coal(put, belt);
-  put('gen', 24, 6); belt(26, 7, 25, 7); put('drill', 27, 14); put('arc', 22, 8); put('drill', 27, 16);
-};
-module.exports = { plan, start, coal, electric, mixed, at };
+const { plan, start, coal, electric, mixed, at } = require('./plans.js');
 if (require.main === module) {
   for (const [name, f] of Object.entries({ start, coal, electric, mixed })) {
     const q = plan(f), t0 = process.hrtime.bigint(), r = S.run(q, { record: true }), ms = Number(process.hrtime.bigint() - t0) / 1e6;
@@ -88,8 +52,8 @@ if (require.main === module) {
   go(); assert(!w.belt.some((b, c) => w.s0[c] || w.s1[c]), 'a miner ignores a belt it merely touches');
   assert.strictEqual(w.machines[0].st, 'noout');
   assert.strictEqual(link(8, 6, 8, 7), 1, 'a single half rounds up');
-  go(); assert(w.wasted > 5); assert.strictEqual(w.machines[1].ore, 0, 'a furnace ignores a belt that merely passes');
-  assert.strictEqual(link(12, 9, 12, 8), 1 + 5, 'feeding from a passing belt is a split'); go(); assert.strictEqual(w.machines[1].ore, 4, 'a drawn link feeds it');
+  go(); assert(w.wasted > 5); assert.strictEqual(w.machines[1].a, 0, 'a furnace ignores a belt that merely passes');
+  assert.strictEqual(link(12, 9, 12, 8), 1 + 5, 'feeding from a passing belt is a split'); go(); assert.strictEqual(w.machines[1].a, 4, 'a drawn link feeds it');
   assert.strictEqual(S.route(w, at(12, 9), at(12, 8)), null, 'no duplicate links');
   assert(!S.check(w, { t: 'belt', from: at(12, 8), path: [], end: at(12, 9) }).ok, 'one link per side');
   assert(!S.check(w, { t: 'belt', from: at(1, 1), path: [at(2, 1)], end: -1 }).ok, 'solar has no output');
@@ -106,5 +70,29 @@ if (require.main === module) {
   w = S.newWorld(); add({ t: 'miner', x: 8, y: 5 }); link(9, 5, 13, 5); go();
   assert.strictEqual(w.wasted, 0); link(13, 5, 17, 9); go(); assert(w.wasted > 5);
   if (process.argv[2]) console.log(JSON.stringify(plan(coal)));
+  { // recipes, each machine fed by hand and touching nothing
+    const make = (t, ticks, feed) => {
+      const e = S.newWorld(S.LEVELS[4]); S.apply(e, { t, x: 17, y: 7 }, 0); for (let i = 0; i < 6; i++) S.apply(e, { t: 'solar', x: 2 * i, y: 0 }, 1);
+      const m = e.machines[0]; let made = 0;
+      for (let i = 0; i < ticks; i++) { feed(m); const was = m.out; S.step(e, []); if (m.out > was) made += m.out - was; m.out = 0; }
+      return [made + (e.got[S.CIRCUIT] || 0) + (e.got[S.STEEL] || 0), m.item];
+    };
+    const fill = kind => m => { m.a = m.b = 4; m.kind = kind; };
+    assert.deepStrictEqual(make('furnace', 100, fill(S.COPPER)), [10, S.CPLATE]);
+    assert.deepStrictEqual(make('crusher', 100, fill(S.ORE)), [40, S.IDUST]);
+    assert.deepStrictEqual(make('wire', 100, fill(S.CPLATE)), [20, S.WIRE]);
+    assert.deepStrictEqual(make('asm', 100, fill(S.PLATE)), [10, S.CIRCUIT]);
+    assert.deepStrictEqual(make('mill', 100, fill(S.PLATE)), [5, S.STEEL]);
+    assert.deepStrictEqual(make('blast', 100, fill(S.IDUST)), [10, S.STEEL]);
+    let n = 0; const [a] = make('asm', 100, m => { if (!n) { m.a = 4; m.b = 4; m.kind = S.PLATE; n = 1; } }); assert.strictEqual(a, 1, 'one circuit uses 3 of 4 copper');
+  }
+  // the times to beat are real: every reference plan builds completely and finishes at par
+  for (const level of S.LEVELS) {
+    const ref = require(`./reference/${level.id}.json`), r = S.run(ref.queue, { level });
+    assert.strictEqual(r.finish, level.par, `${level.id}: par in levels.js is out of date`); assert(r.log.every(l => l.tick != null));
+    assert(r.final.machines.every(m => level.tools.includes(m.t))); assert(S.goalMet(r.final));
+    assert.deepStrictEqual([level.par, level.medals[1].ticks, level.medals[2].ticks, level.medals[2].ticks + 1, null].map(t => S.stars(level, t)), [3, 2, 1, 0, 0]);
+    console.log(level.id.padEnd(9), 'best known', (r.finish / 10).toFixed(1) + 's |', level.medals.map(m => `${m.name} ${m.ticks / 10}s`).join(', '));
+  }
   console.log('all checks passed');
 }

@@ -12,12 +12,13 @@ const boot = () => {
     localStorage: { getItem: k => store[k] || null, setItem: (k, v) => { store[k] = v; } },
     document: { getElementById: id => els[id] || (els[id] = mk(id)), createElement: () => mk('new'), activeElement: null } };
   c.window = c; vm.createContext(c);
-  for (const f of ['sim.js', 'game.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, f), 'utf8'), c, { filename: f });
+  for (const f of ['levels.js', 'sim.js', 'game.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, f), 'utf8'), c, { filename: f });
   return c;
 };
 let c = boot();
 const ev = s => vm.runInContext(s, c), frame = () => frameFn(now += 16), sleep = ms => new Promise(r => setTimeout(r, ms));
 const e = (x, y, button) => ({ clientX: (x + .5) * 24, clientY: (y + .5) * 24, button: button || 0, pointerId: 1 });
+const valued = async () => { for (let i = 0; i < 1000 && ev('values.length') !== ev('queue.length'); i++) await sleep(10); };
 const drag = (x, y, a, b, btn) => { const m = els.map; m.onpointermove(e(x, y)); frame(); m.onpointerdown(e(x, y, btn)); m.onpointermove(e(a, b)); frame(); m.onpointerup(e(a, b, btn)); frame(); };
 const click = (x, y, btn) => drag(x, y, x, y, btn), types = () => ev("queue.map(i => i.t).join(' ')");
 (async () => {
@@ -31,17 +32,17 @@ const click = (x, y, btn) => drag(x, y, x, y, btn), types = () => ev("queue.map(
   click(11, 15, 2); assert.strictEqual(types(), 'miner belt belt furnace', 'right-click deletes the order');
   els.undo.onclick(); assert.strictEqual(ev('queue.length'), 5); els.redo.onclick(); assert.strictEqual(ev('queue.length'), 4);
   els.example.onclick(); for (let i = 0; i < 200; i++) frame();
-  assert(ev('res.finish') > 0 && ev('head') > 0 && ev('playing')); await sleep(900);
+  assert(ev('res.finish') > 0 && ev('head') > 0 && ev('playing')); await valued();
   assert.strictEqual(ev('values.filter(v => v != null).length'), ev('queue.length'), 'every order is valued');
   console.log('example', ev('res.finish') / 10, 'values', ev('values.map(v => v.note || (v.gain == null ? "-" : v.gain / 10)).join(" ")'));
   { // gains ignore later orders and add up to the whole improvement
     const vals = 'JSON.stringify(values.map(v => [v.gain, v.note]))', all = JSON.parse(ev(vals)), saved = ev('JSON.stringify(queue)');
     const first = all.findIndex(v => v[1] === 'first income'); assert(first > 0 && all.slice(0, first).every(v => v[0] == null));
-    assert.strictEqual(all.reduce((a, v) => a + v[0], 0), ev(`S.run(queue.slice(0, ${first + 1}), { maxTicks: LONG }).finish - res.finish`));
+    assert.strictEqual(all.reduce((a, v) => a + v[0], 0), ev(`S.run(queue.slice(0, ${first + 1}), { level, maxTicks: LONG }).finish - res.finish`));
     assert(/class="cost"/.test(ev('valueHtml(values[18])')), 'half a road is a cost'); assert(/class="good"/.test(ev('valueHtml(values[19])')), 'completing it pays');
     assert(/>\+7\.0s</.test(ev('valueHtml(values[18])')) && />−829\.8s</.test(ev('valueHtml(values[19])')), 'signed like the change in finish time');
     assert(/class="bad"/.test(ev('valueHtml(values[32])')), 'a useless furnace is red');
-    ev('queue = queue.slice(0, 20); refresh()'); await sleep(900);
+    ev('queue = queue.slice(0, 20); refresh()'); await valued();
     assert.deepStrictEqual(JSON.parse(ev(vals)), all.slice(0, 20));
     ev(`queue = ${saved}; cursor = queue.length; refresh()`); ev('head = 200; playing = true'); frame();
   }
@@ -89,5 +90,22 @@ const click = (x, y, btn) => drag(x, y, x, y, btn), types = () => ev("queue.map(
   ev("setTool('remove')"); els.map.onpointermove(e(2, 18)); frame();
   for (const t of [1500, 100, 3000]) { ev(`head=${t}`); frame(); assert.strictEqual(ev('world.tick'), t); }
   const n = ev('queue.length'); c = boot(); frame(); assert.strictEqual(ev('queue.length'), n, 'saved across reloads'); assert(ev('best.finish') > 0);
+  { // levels: locked until passed, each keeps its own plan, and a save from before levels becomes level 1
+    const n1 = ev('queue.length'), btn = i => els.levels.children[i];
+    ev('best = { finish: level.medals[2].ticks + 1, queue: [] }; drawLevels(); hud()'); assert(btn(1).disabled, 'too slow to pass'); assert.strictEqual(els.next.style.display, 'none');
+    ev('best = { finish: level.medals[2].ticks, queue: [] }; drawLevels(); hud()'); assert(!btn(1).disabled); assert(btn(2).disabled); assert.strictEqual(els.next.style.display, '');
+    els.next.onclick(); frame(); assert.strictEqual(ev('level.id'), 'copper'); assert.strictEqual(ev('queue.length'), 0);
+    ev("setTool('miner')"); click(9, 4); assert.strictEqual(ev('queue.length'), 1, ev('msg'));
+    c.onkeydown({ key: 'q' }); assert.strictEqual(ev('tool'), 'miner', 'no crusher on this level');
+    btn(0).onclick(); frame(); assert.strictEqual(ev('level.id + queue.length'), 'iron' + n1); btn(1).onclick(); assert.strictEqual(ev('queue.length'), 1);
+    for (const l of ['seams', 'circuits', 'steel']) { // draw every machine and item with the reference plan
+      const q = fs.readFileSync(path.join(__dirname, 'reference', l + '.json'), 'utf8');
+      ev(`openLevel(S.LEVELS.find(l => l.id === '${l}')); queue = ${q}.queue; cursor = queue.length; refresh()`);
+      assert(ev('res.finish') > 0, l); for (const t of [0, 1500, 4000]) { ev(`head = ${t}`); frame(); }
+      for (let i = 0; i < ev('stateAt(4000).machines.length'); i++) { ev(`hover = { ...hover, x: world.machines[${i}].x, y: world.machines[${i}].y, c: world.machines[${i}].y * W + world.machines[${i}].x }; tool = 'select'`); frame(); assert(!/undefined/.test(els.tip.innerHTML), els.tip.innerHTML); }
+    }
+    ev('token++'); for (const k in store) delete store[k]; store['build-order-v2'] = JSON.stringify({ queue: [{ t: 'miner', x: 8, y: 6 }], best: null });
+    c = boot(); frame(); assert.strictEqual(ev('level.id + queue.length'), 'iron1', 'old save carried over');
+  }
   console.log('ui checks passed'); process.exit(0);
 })().catch(x => { console.error(x); process.exit(1); });

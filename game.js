@@ -1,12 +1,16 @@
 'use strict';
 const S = window.Sim, { W, H, TPS, DEFS } = S;
 const $ = id => document.getElementById(id);
-const COL = { belt: '#6d797c', bridge: '#d9c27a', miner: '#c98a4b', drill: '#e8a63c', furnace: '#b8574a', arc: '#d970a8', gen: '#7f8fd6', solar: '#4aa3c7', remove: '#ef7d6b' };
-const ITEM = { [S.ORE]: '#5fb0d9', [S.PLATE]: '#f2f4f3', [S.COAL]: '#0b0d0e' };
-const TOOLS = ['select', 'belt', 'bridge', 'miner', 'furnace', 'drill', 'arc', 'gen', 'solar', 'remove'];
-const KEY = 'build-order-v2';
+const COL = { belt: '#6d797c', bridge: '#d9c27a', miner: '#c98a4b', drill: '#e8a63c', furnace: '#b8574a', arc: '#d970a8', gen: '#7f8fd6', solar: '#4aa3c7', crusher: '#8f8a80', wire: '#c9a24f', asm: '#5a9e8c', mill: '#8895a0', blast: '#a5503c', remove: '#ef7d6b' };
+const ITEM = { [S.ORE]: '#5fb0d9', [S.PLATE]: '#f2f4f3', [S.COAL]: '#0b0d0e', [S.COPPER]: '#e08a4c', [S.CPLATE]: '#f3a56b', [S.IDUST]: '#a9d6ec', [S.CDUST]: '#f0c09a', [S.WIRE]: '#ffcf5c', [S.CIRCUIT]: '#63d07c', [S.STEEL]: '#93a4c4' };
+const FLAT = [S.PLATE, S.CPLATE, S.CIRCUIT, S.STEEL]; // drawn as rectangles, loose goods as dots
+const GROUND = { [S.ORE]: ['#2f5264', '#5fb0d9'], [S.COAL]: ['#0f1213', '#4a5255'], [S.COPPER]: ['#5e3b25', '#e08a4c'] };
+const KEYS = { select: '1', belt: '2', bridge: '3', miner: '4', furnace: '5', drill: '6', arc: '7', gen: '8', solar: '9', crusher: 'q', wire: 'w', asm: 'e', mill: 'r', blast: 't', remove: '0' };
+const tools = () => Object.keys(KEYS).filter(t => t === 'select' || level.tools.includes(t));
+const KEY = 'build-order-v3', OLD_KEY = 'build-order-v2';
 const fmt = t => { const s = t / TPS, m = Math.floor(s / 60); return m + ':' + (s - m * 60).toFixed(1).padStart(4, '0'); };
 
+let level = S.LEVELS[0], saved = {}; // saved: queue and best plan by level id
 let queue = [], cursor = 0;         // new orders are inserted at `cursor`
 let res, world, layout, ghosts;     // run result, state at playhead, layout at cursor, final layout
 let head = 0, playing = false, speed = 4, tool = 'miner';
@@ -15,7 +19,7 @@ let undo = [], redo = [], hover = null, drag = null, sel = -1;
 
 // ---------- state ----------
 const copy = q => JSON.parse(JSON.stringify(q));
-function save() { try { localStorage.setItem(KEY, JSON.stringify({ queue, best })); } catch (e) { /* private mode */ } }
+function save() { saved[level.id] = { queue, best }; try { localStorage.setItem(KEY, JSON.stringify({ level: level.id, levels: saved })); } catch (e) { /* private mode */ } }
 function edit(fn) {
   undo.push({ queue: copy(queue), cursor }); redo = [];
   fn(); refresh(true);
@@ -28,10 +32,11 @@ function swap(a, b) {
 function refresh(compare) {
   const old = res && res.finish;
   cursor = Math.min(cursor, queue.length);
-  res = S.run(queue, { record: true });
+  res = S.run(queue, { level, record: true });
   delta = compare && old && res.finish ? res.finish - old : null;
   if (res.finish && (!best || res.finish < best.finish)) { best = { finish: res.finish, queue: copy(queue) }; bestRes = res; }
-  layout = S.layoutAt(queue, cursor); ghosts = S.layoutAt(queue, queue.length);
+  drawLevels();
+  layout = S.layoutAt(queue, cursor, level); ghosts = S.layoutAt(queue, queue.length, level);
   head = Math.min(head, res.end); world = null;
   values = []; save(); drawList(); hud(); valuate();
 }
@@ -46,11 +51,11 @@ function valuate() {
     if (my !== token) return;
     const t0 = performance.now();
     while (i < queue.length && performance.now() - t0 < 12) {
-      const now = S.run(queue.slice(0, i + 1), { maxTicks: LONG }).finish, v = { gain: null, drop: null, note: '' };
+      const now = S.run(queue.slice(0, i + 1), { level, maxTicks: LONG }).finish, v = { gain: null, drop: null, note: '' };
       if (now && prev) v.gain = prev - now;
       else if (now) v.note = earned ? 'income back' : 'first income';
       else if (prev) v.note = 'stalls';
-      if (base) { const r = S.run(queue.filter((_, j) => j !== i)); v.drop = r.finish ? r.finish - base : Infinity; }
+      if (base) { const r = S.run(queue.filter((_, j) => j !== i), { level }); v.drop = r.finish ? r.finish - base : Infinity; }
       prev = now; earned = earned || !!now; out[i++] = v;
     }
     if (i < queue.length) setTimeout(slice, 0); else { values = out; drawList(); }
@@ -93,6 +98,29 @@ function whyNever(i) {
   if (i !== w.qi) return `Never built: order ${w.qi + 1} is still waiting for plates.`;
   return `Never built: costs ${S.check(w, queue[i]).cost} plates, but the run stops with only ${w.stock} in the hub.`;
 }
+// ---------- levels ----------
+const starsOf = l => { const b = (l === level ? { best } : saved[l.id] || {}).best; return b ? S.stars(l, b.finish) : 0; };
+const isOpen = i => i === 0 || starsOf(S.LEVELS[i - 1]) > 0 || !!saved[S.LEVELS[i].id]; // never lock out saved work
+function drawLevels() {
+  $('levels').innerHTML = '';
+  S.LEVELS.forEach((l, i) => {
+    const b = document.createElement('button'), n = starsOf(l);
+    b.innerHTML = `${i + 1}. ${l.name}<i>${'★'.repeat(n)}${'☆'.repeat(3 - n)}</i>`;
+    b.className = l === level ? 'on' : ''; b.disabled = !isOpen(i);
+    b.title = isOpen(i) ? l.hint : `Earn a star on ${S.LEVELS[i - 1].name} to open this level.`;
+    b.onclick = () => { if (l !== level) { save(); openLevel(l); } }; $('levels').append(b);
+  });
+}
+function openLevel(l) {
+  level = l; const d = saved[l.id] || {};
+  queue = copy(d.queue || []); best = d.best || null; bestRes = null;
+  // Replay the best plan: the rules may have changed since it was saved.
+  if (best) { bestRes = S.run(best.queue, { level, record: true }); if (bestRes.finish) best.finish = bestRes.finish; else best = bestRes = null; }
+  undo = []; redo = []; cursor = queue.length; sel = -1; head = 0; playing = false; drag = null; tool = 'miner'; routeKey = '';
+  $('example').style.display = level === S.LEVELS[0] ? '' : 'none';
+  $('hint').textContent = level.hint;
+  drawTools(); refresh(false); resize(); // the toolbar may take more or fewer lines
+}
 let msg = '', msgT = 0;
 function flash(s) { msg = s; msgT = performance.now(); info(); setTimeout(info, 3100); }
 
@@ -106,17 +134,17 @@ function info() {
 }
 function drawTools() {
   $('tools').innerHTML = '';
-  TOOLS.forEach((t, i) => {
+  tools().forEach(t => {
     const b = document.createElement('button');
     b.innerHTML = (t === 'select' ? 'Select' : DEFS[t].name) + (t !== 'select' && DEFS[t].cost ? `<i>${DEFS[t].cost}</i>` : '');
-    b.title = 'Key ' + (i + 1) % 10; b.className = tool === t ? 'on' : '';
+    b.title = 'Key ' + KEYS[t].toUpperCase(); b.className = tool === t ? 'on' : '';
     b.onclick = () => setTool(t); $('tools').append(b);
   });
   info();
 }
 function setTool(t) { tool = t; drag = null; drawTools(); }
 function setCursor(k, i) {
-  cursor = k; sel = i; layout = S.layoutAt(queue, cursor);
+  cursor = k; sel = i; layout = S.layoutAt(queue, cursor, level);
   const l = res.log[i]; if (l && l.tick != null) head = Math.min(l.tick + 1, res.end);
   playing = false; drawList();
 }
@@ -143,7 +171,7 @@ function drawList() {
     if (k < queue.length || !queue.length) {
       const l = document.createElement('div'); l.className = 'insl';
       l.textContent = queue.length ? 'New orders go here' : 'Place a miner on ore to begin, or load the example.'; el.append(l);
-      if (queue.length) { const b = document.createElement('button'); b.textContent = 'Back to end'; b.onclick = () => { cursor = queue.length; layout = S.layoutAt(queue, cursor); drawList(); }; l.append(' ', b); }
+      if (queue.length) { const b = document.createElement('button'); b.textContent = 'Back to end'; b.onclick = () => { cursor = queue.length; layout = S.layoutAt(queue, cursor, level); drawList(); }; l.append(' ', b); }
     }
   };
   mark(0);
@@ -184,11 +212,16 @@ function reorder(a, b) {
 }
 function removeOrder(i) { edit(() => { queue.splice(i, 1); if (i < cursor) cursor--; sel = -1; }); }
 function hud() {
-  $('goal').textContent = S.GOAL.toLocaleString() + ' plates in hub';
   $('finish').textContent = res.finish ? fmt(res.finish) : 'Not reached';
   $('delta').textContent = delta ? (delta > 0 ? '+' : '−') + Math.abs(delta / TPS).toFixed(1) + 's' : '';
   $('delta').className = delta < 0 ? 'good' : 'bad';
   $('best').textContent = best ? fmt(best.finish) : 'None yet';
+  const got = best ? S.stars(level, best.finish) : 0, i = S.LEVELS.indexOf(level), next = S.LEVELS[i + 1];
+  $('medals').innerHTML = level.medals.map((m, k) => `<span class="${got >= 3 - k ? 'won' : ''}" title="Finish within ${fmt(m.ticks)}">${'★'.repeat(3 - k)} ${fmt(m.ticks).slice(0, -2)}</span>`).join('');
+  $('next').style.display = got && next ? '' : 'none';
+  if (next) $('next').textContent = 'Next: ' + next.name;
+  const beat = best && best.finish < level.par;
+  $('par').textContent = beat ? `You beat our best known time, ${fmt(level.par)}` : got === 3 ? `Best known: ${fmt(level.par)}` : '';
 }
 
 // ---------- map ----------
@@ -218,6 +251,11 @@ function drawMachine(t, x, y, m) {
   else if (t === 'arc') { g.moveTo(-10, -4); g.lineTo(-4, 5); g.lineTo(0, -5); g.lineTo(4, 5); g.lineTo(10, -4); g.stroke(); }
   else if (t === 'gen') { g.moveTo(3, -11); g.lineTo(-6, 2); g.lineTo(1, 2); g.lineTo(-3, 11); g.lineTo(7, -3); g.lineTo(0, -3); g.closePath(); g.fill(); }
   else if (t === 'solar') { for (let i = -1; i < 2; i++) { g.moveTo(-10, i * 7); g.lineTo(10, i * 7); g.moveTo(i * 7, -10); g.lineTo(i * 7, 10); } g.lineWidth = 1.5; g.stroke(); }
+  else if (t === 'crusher') { g.moveTo(-10, -9); g.lineTo(-3, 0); g.lineTo(-10, 9); g.moveTo(10, -9); g.lineTo(3, 0); g.lineTo(10, 9); g.stroke(); }
+  else if (t === 'wire') { for (const r of [3, 6.5, 10]) { g.moveTo(r, 0); g.arc(0, 0, r, 0, 7); } g.lineWidth = 1.8; g.stroke(); }
+  else if (t === 'asm') { g.rect(-6, -6, 12, 12); for (const i of [-3, 3]) { g.moveTo(i, -6); g.lineTo(i, -11); g.moveTo(i, 6); g.lineTo(i, 11); g.moveTo(-6, i); g.lineTo(-11, i); g.moveTo(6, i); g.lineTo(11, i); } g.lineWidth = 2; g.stroke(); }
+  else if (t === 'mill') { g.moveTo(-10, 0); g.lineTo(10, 0); g.moveTo(4, -7); g.arc(0, -7, 4, 0, 7); g.moveTo(4, 7); g.arc(0, 7, 4, 0, 7); g.lineWidth = 2; g.stroke(); }
+  else if (t === 'blast') { g.moveTo(-5, -10); g.lineTo(5, -10); g.lineTo(9, 9); g.lineTo(-9, 9); g.closePath(); g.moveTo(-4, 4); g.lineTo(4, 4); g.stroke(); }
   g.restore();
   if (m && m.st !== 'ok' && m.st !== 'idle') {
     g.fillStyle = m.st === 'full' ? '#f0b84a' : '#ff5a45'; g.strokeStyle = '#15191b'; g.lineWidth = 2;
@@ -286,15 +324,16 @@ function drawOrder(it, ok) {
   else if (it.t === 'remove') { g.fillStyle = '#ef7d6b44'; g.strokeStyle = COL.remove; g.lineWidth = 2; g.fillRect(it.x * Z, it.y * Z, (it.x1 - it.x + 1) * Z, (it.y1 - it.y + 1) * Z); g.strokeRect(it.x * Z, it.y * Z, (it.x1 - it.x + 1) * Z, (it.y1 - it.y + 1) * Z); }
   else drawMachine(it.t, it.x, it.y);
 }
+let goalShown = '';
 function draw() {
   const w = stateAt(head), occ = w.topo.occ;
   g.fillStyle = '#23292b'; g.fillRect(0, 0, W * Z, H * Z);
   for (let c = 0; c < W * H; c++) {
     const x = c % W, y = c / W | 0;
     if ((x + y) & 1) { g.fillStyle = '#262d2f'; g.fillRect(x * Z, y * Z, Z, Z); }
-    if (!S.ground[c]) continue;
-    g.fillStyle = S.ground[c] === S.ORE ? '#2f5264' : '#0f1213'; g.fillRect(x * Z, y * Z, Z, Z);
-    g.fillStyle = S.ground[c] === S.ORE ? '#5fb0d9' : '#4a5255';
+    if (!level.ground[c]) continue;
+    const [soil, rock] = GROUND[level.ground[c]]; g.fillStyle = soil; g.fillRect(x * Z, y * Z, Z, Z);
+    g.fillStyle = rock;
     for (let i = 0; i < 3; i++) { const h = (c * 37 + i * 53) % 97; g.beginPath(); g.arc((x + .2 + (h % 10) * .065) * Z, (y + .2 + (h / 10 | 0) * .065) * Z, Z * .08, 0, 7); g.fill(); }
   }
   // queued but not built yet
@@ -314,7 +353,7 @@ function draw() {
     g.fillStyle = '#23292b'; g.strokeStyle = '#ef7d6b'; g.lineWidth = Math.max(1.5, Z * .08); g.beginPath(); g.arc(cx(c), cy(c), Z * .15, 0, 7); g.fill(); g.stroke();
   }
   const f = Math.min(1, (((w.tick - 1) & 1) + (head - Math.floor(head)) + (w.tick ? 0 : 1)) / 2);
-  const item = (t, x, y) => { g.fillStyle = ITEM[t]; g.strokeStyle = t === S.COAL ? '#8b9699' : '#0007'; g.lineWidth = 1; g.beginPath(); if (t === S.PLATE) g.rect(x - Z * .19, y - Z * .13, Z * .38, Z * .26); else g.arc(x, y, Z * .17, 0, 7); g.fill(); g.stroke(); };
+  const item = (t, x, y) => { g.fillStyle = ITEM[t]; g.strokeStyle = t === S.COAL ? '#8b9699' : '#0007'; g.lineWidth = 1; g.beginPath(); if (FLAT.includes(t)) g.rect(x - Z * .19, y - Z * .13, Z * .38, Z * .26); else g.arc(x, y, Z * .17, 0, 7); g.fill(); g.stroke(); };
   for (let c = 0; c < W * H; c++) {
     if (!w.belt[c]) continue;
     const F = w.topo.flow[c], to = F.length ? F[w.rr[c] % F.length] : w.topo.taps[c].length ? w.out[c].find(n => occ[n] >= S.OM) : -1;
@@ -341,6 +380,8 @@ function draw() {
   }
   tooltip(w, p); syncList(w.tick);
   $('stock').textContent = w.stock.toLocaleString();
+  const goal = level.goals.map(([it, n]) => { const h = S.have(w, it); return `<span class="${h >= n ? 'good' : ''}">${h.toLocaleString()} / ${n.toLocaleString()} ${S.ITEMS[it].name}</span>`; }).join(', ');
+  if (goal !== goalShown) $('goal').innerHTML = goalShown = goal;
   const i = Math.floor(w.tick / 10), a = res.curve[Math.max(0, i - 10)] || 0;
   $('rate').textContent = ((w.delivered - a) / Math.max(1, Math.min(10, w.tick / 10))).toFixed(1) + '/s';
   $('power').textContent = w.demand + ' / ' + w.supply; $('power').className = w.demand > w.supply ? 'bad' : '';
@@ -390,24 +431,28 @@ function beltEnds(w, c) {
   };
   return `<b>Belt</b><br>From: ${walk(1, 0) || 'nothing yet'}<br>To: ${walk(0, 1) || 'nothing yet, drag from it to connect'}`;
 }
-const STATUS = { ok: 'Working', idle: 'Just built', ore: 'Waiting for ore', coal: 'Waiting for coal', full: 'Output blocked: no free belt space', noout: 'Output not connected: drag a belt from it to a destination', power: 'Slowed: not enough power' };
+const STATUS = { ok: 'Working', idle: 'Just built', full: 'Output blocked: no free belt space', noout: 'Output not connected: drag a belt from it to a destination', power: 'Slowed: not enough power' };
+function waitsFor(m) {
+  const d = DEFS[m.t]; if (m.st === 'b') return d.b.map(i => S.ITEMS[i].name).join(' or ');
+  return d.a.includes(S.ORE) && d.a.includes(S.COPPER) ? 'ore' : d.a.map(i => S.ITEMS[i].name).join(' or ');
+}
 function tooltip(w, p) {
   const el = $('tip'); if (!hover) { el.style.display = 'none'; return; }
   const o = w.topo.occ[hover.c]; let s = '';
   if (p && !(drag && drag.kind === 'move')) {
     if (S.isLine(p.it) ? drag : p.it.t === 'remove' ? p.ok : o === S.EMPTY || p.upgrade) {
       s = p.ok ? (p.cost < 0 ? `Refund ${-p.cost}` : `${p.cost} plate${p.cost === 1 ? '' : 's'}${p.split ? `, ${p.split} of it for splitting the belt` : ''}`) : p.why;
-      if (DEFS[p.it.t].group === 'mine' && p.ok) { const u = S.oreUnder(p.it.x, p.it.y); s += `<br>${u.tiles} of 4 tiles on ${u.item === S.ORE ? 'iron ore' : 'coal'}`; }
+      if (DEFS[p.it.t].group === 'mine' && p.ok) { const u = S.oreUnder(level, p.it.x, p.it.y); s += `<br>${u.tiles} of 4 tiles on ${S.ITEMS[u.item].name}`; }
     }
   }
   if (tool === 'belt' && drag && hover.c !== drag.c) s = p ? `${nameAt(layout, drag.c)} → ${nameAt(layout, hover.c)}<br>${s}` : noRoute(drag.c, hover.c);
   if (!s && !drag && o === S.OBELT) s = beltEnds(w, hover.c);
   else if (!s && !drag && o >= S.OM) {
     const m = w.machines[o - S.OM], age = w.tick - m.born;
-    s = `<b>${DEFS[m.t].name}</b><br>${STATUS[m.st]}`;
+    s = `<b>${DEFS[m.t].name}</b><br>${STATUS[m.st] || 'Waiting for ' + waitsFor(m)}`;
     if (m.t !== 'solar' && age > 0) s += `<br>Busy ${Math.round(m.busy / 10 / age)}% of the time so far`;
-    if (m.t === 'miner' || m.t === 'drill') s += `<br>${m.tiles} of 4 tiles`;
-  } else if (!s && !drag && o === S.OHUB) s = `<b>Hub</b><br>Only plates count. ${w.wasted} ore and coal wasted so far.`;
+    if (m.t === 'miner' || m.t === 'drill') s += `<br>${m.tiles} of 4 tiles on ${S.ITEMS[m.item].name}`;
+  } else if (!s && !drag && o === S.OHUB) s = `<b>Hub</b><br>Takes plates as money${level.goals.some(([i]) => i !== S.PLATE) ? ', plus what the goal asks for' : ''}. ${w.wasted} other items wasted so far.`;
   el.style.display = s ? 'block' : 'none'; if (!s) return;
   if (el._s !== s) { el.innerHTML = s; el._s = s; }
   const r = cv.getBoundingClientRect(), q = $('wrap').getBoundingClientRect();
@@ -454,7 +499,7 @@ cv.onpointerup = e => {
   if (d.kind === 'move') {
     if (hover.c === d.c) return;
     const q = queue.slice(); q[d.i] = p.it;
-    const c = S.check(S.layoutAt(q, d.i), p.it); if (!c.ok) return flash(c.why);
+    const c = S.check(S.layoutAt(q, d.i, level), p.it); if (!c.ok) return flash(c.why);
     edit(() => { queue[d.i] = p.it; }); return;
   }
   if (p) insert(p.it); else if (tool === 'belt') flash(noRoute(d.c, hover.c)); else if (tool === 'bridge') flash('Drag from where the bridge starts to where it lands.');
@@ -467,13 +512,13 @@ const span = () => Math.max(res.end, bestRes ? bestRes.end : 0, 600);
 function drawTimeline() {
   const c = tl.getContext('2d'), w = tl.clientWidth, h = tl.clientHeight, sp = span(), base = h - 16;
   c.clearRect(0, 0, w, h);
-  const top = Math.max(res.curve[res.curve.length - 1], bestRes ? bestRes.curve[bestRes.curve.length - 1] : 0, 1);
+  const top = Math.max(res.goalCurve[res.goalCurve.length - 1], bestRes ? bestRes.goalCurve[bestRes.goalCurve.length - 1] : 0, 1);
   const line = cur => { c.beginPath(); cur.forEach((v, i) => c.lineTo(Math.min(i * 10, sp) / sp * w, base - v / top * (base - 12))); };
-  line(res.curve); c.strokeStyle = '#f0b84a'; c.lineWidth = 2; c.stroke();
+  line(res.goalCurve); c.strokeStyle = '#f0b84a'; c.lineWidth = 2; c.stroke();
   c.lineTo(res.end / sp * w, base); c.lineTo(0, base); c.fillStyle = '#f0b84a22'; c.fill();
-  if (bestRes && bestRes !== res) { line(bestRes.curve); c.setLineDash([4, 4]); c.strokeStyle = '#95a19f'; c.lineWidth = 1.5; c.stroke(); c.setLineDash([]); }
+  if (bestRes && bestRes !== res) { line(bestRes.goalCurve); c.setLineDash([4, 4]); c.strokeStyle = '#95a19f'; c.lineWidth = 1.5; c.stroke(); c.setLineDash([]); }
   res.log.forEach((l, i) => { if (l.tick == null) return; c.fillStyle = COL[queue[i].t]; c.fillRect(l.tick / sp * w - 1, base + 1, 3, i === sel ? 9 : 6); });
-  c.fillStyle = '#95a19f'; c.font = '11px system-ui'; c.textAlign = 'left'; c.fillText('Plates delivered' + (bestRes && bestRes !== res ? ' (dashed: your best)' : ''), 4, 10);
+  c.fillStyle = '#95a19f'; c.font = '11px system-ui'; c.textAlign = 'left'; c.fillText('Delivered towards the goal' + (bestRes && bestRes !== res ? ' (dashed: your best)' : ''), 4, 10);
   c.textAlign = 'center'; const stepS = [30, 60, 120, 300].find(s => sp / TPS / s <= 12) || 300;
   for (let s = stepS; s < sp / TPS - stepS * .3; s += stepS) c.fillText(fmt(s * TPS).slice(0, -2), s * TPS / sp * w, h - 1);
   const x = Math.min(head, res.end) / sp * w; c.fillStyle = '#fff'; c.fillRect(x - 1, 0, 2, base + 8);
@@ -491,6 +536,7 @@ $('speed').onclick = () => { speed = { 1: 4, 4: 16, 16: 64, 64: 1 }[speed]; $('s
 $('undo').onclick = () => swap(undo, redo); $('redo').onclick = () => swap(redo, undo);
 const load = q => edit(() => { queue = copy(q); cursor = queue.length; sel = -1; });
 $('loadbest').onclick = () => best ? load(best.queue) : flash('Finish a run first.');
+$('next').onclick = () => { save(); openLevel(S.LEVELS[S.LEVELS.indexOf(level) + 1]); };
 $('clear').onclick = () => { load([]); head = 0; };
 // Pivot: keep what stands at the playhead, drop the rest, carry on from there.
 $('cut').onclick = () => {
@@ -504,7 +550,7 @@ window.onkeydown = e => {
   if (mod || e.altKey) return;
   if (e.key === ' ') { e.preventDefault(); if (!e.repeat) { if (document.activeElement) document.activeElement.blur(); togglePlay(); } }
   else if (e.key === 'Escape') setTool('select');
-  else if (/^[0-9]$/.test(e.key)) setTool(TOOLS[(+e.key + 9) % 10]);
+  else { const t = tools().find(t => KEYS[t] === e.key.toLowerCase()); if (t) setTool(t); }
 };
 window.onresize = resize;
 
@@ -516,6 +562,10 @@ function frame(t) {
   if (playing) { head += dt * TPS * speed; if (head >= res.end) { head = res.end; playing = false; } }
   draw(); drawTimeline(); requestAnimationFrame(frame);
 }
-try { const d = JSON.parse(localStorage.getItem(KEY)); if (d) { queue = d.queue || []; best = d.best; } } catch (e) { /* start fresh */ }
-if (best) { bestRes = S.run(best.queue, { record: true }); if (bestRes.finish) best.finish = bestRes.finish; else best = bestRes = null; }
-cursor = queue.length; drawTools(); resize(); refresh(false); requestAnimationFrame(frame);
+let first = level;
+try {
+  const d = JSON.parse(localStorage.getItem(KEY)), old = JSON.parse(localStorage.getItem(OLD_KEY));
+  if (d) { saved = d.levels || {}; first = S.LEVELS.find(l => l.id === d.level) || first; }
+  else if (old) saved.iron = old; // from before there were levels
+} catch (e) { /* start fresh */ }
+openLevel(first); requestAnimationFrame(frame);

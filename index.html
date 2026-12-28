@@ -7,12 +7,18 @@
 <style>
 :root { --bg:#15191b; --panel:#1e2427; --line:#333c40; --text:#e4e8e6; --dim:#95a19f; --accent:#f0b84a; --good:#7ccf8a; --bad:#ef7d6b; }
 * { box-sizing:border-box; }
-body { margin:0; height:100vh; background:var(--bg); color:var(--text); font:14px/1.4 system-ui,sans-serif; display:grid; grid-template:auto 1fr auto / 1fr 310px; overflow:hidden; }
+body { margin:0; height:100vh; background:var(--bg); color:var(--text); font:14px/1.4 system-ui,sans-serif; display:grid; grid-template:auto auto 1fr auto / 1fr 310px; overflow:hidden; }
 button { font:inherit; color:inherit; background:#2a3236; border:1px solid var(--line); border-radius:5px; padding:5px 10px; cursor:pointer; }
 button:hover { background:#354046; }
 button:focus-visible, .row:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
 button.on { background:var(--accent); color:#1b1505; border-color:var(--accent); }
-header { grid-column:1/3; display:flex; gap:26px; align-items:center; padding:10px 16px; background:var(--panel); border-bottom:1px solid var(--line); }
+#levels { grid-column:1/3; display:flex; flex-wrap:wrap; gap:6px; padding:8px 16px 0; background:var(--panel); }
+#levels i { font-style:normal; margin-left:7px; letter-spacing:1px; font-size:12px; }
+#medals span { color:var(--dim); font-size:14px; margin-right:12px; } #medals .won { color:var(--accent); }
+#par { color:var(--good); font-size:12.5px; max-width:150px; }
+#next { background:var(--good); color:#10210f; border-color:var(--good); }
+#hint { padding:8px 14px 0; }
+header { grid-column:1/3; display:flex; flex-wrap:wrap; row-gap:6px; column-gap:26px; align-items:center; padding:10px 16px; background:var(--panel); border-bottom:1px solid var(--line); }
 .stat small { display:block; color:var(--dim); font-size:12px; }
 .stat b { font-size:19px; font-weight:600; font-variant-numeric:tabular-nums; white-space:nowrap; }
 #finish { color:var(--accent); }
@@ -51,16 +57,20 @@ footer { grid-column:1/3; display:flex; gap:12px; align-items:center; padding:10
 </style>
 </head>
 <body>
+<nav id="levels"></nav>
 <header>
   <div class="stat"><small>Goal</small><b id="goal"></b></div>
   <div class="stat"><small>Your time</small><b><span id="finish"></span><span id="delta"></span></b></div>
   <div class="stat"><small>Best</small><b id="best"></b></div>
+  <div class="stat" title="One star opens the next level"><small>Times to beat</small><b id="medals"></b></div>
+  <button id="next"></button><span id="par"></span>
   <div class="grow"></div>
-  <div class="stat"><small>Plates in hub</small><b id="stock"></b></div>
+  <div class="stat"><small>Plates to spend</small><b id="stock"></b></div>
   <div class="stat"><small>Income</small><b id="rate"></b></div>
   <div class="stat"><small>Power used / made</small><b id="power"></b></div>
 </header>
 <main>
+  <div id="hint"></div>
   <div id="tools"></div>
   <div id="info"></div>
   <div id="wrap"><canvas id="map"></canvas><div id="tip"></div></div>
@@ -80,6 +90,7 @@ footer { grid-column:1/3; display:flex; gap:12px; align-items:center; padding:10
   <button id="play" title="Space">Play</button><button id="speed" title="Playback speed">4x</button>
   <canvas id="tl"></canvas><div id="clock"></div>
 </footer>
+<script src="levels.js"></script>
 <script src="sim.js"></script>
 <script src="game.js"></script>
 </body>

@@ -2,36 +2,44 @@
 // The same queue always yields the same finish tick.
 (function (root) {
 'use strict';
+const L = root.Levels || require('./levels.js');
+const { LEVELS, ITEMS, ORE, PLATE, COAL, COPPER, CPLATE, IDUST, CDUST, WIRE, CIRCUIT, STEEL } = L;
 const W = 36, H = 22, N = W * H, TPS = 10;
-const GOAL = 2000, START = 90, BRIDGE_COST = 5, MAX_BRIDGE = 5, SPLIT_COST = 5;
+const START = 90, BRIDGE_COST = 5, MAX_BRIDGE = 5, SPLIT_COST = 5;
 const MAX_TICKS = 20 * 60 * TPS, STALL_TICKS = 90 * TPS;
-const ORE = 1, PLATE = 2, COAL = 3;
 const HUB = { x: 17, y: 9, s: 3 };
 const EMPTY = 0, OHUB = 1, OBELT = 2, OM = 3; // occupancy codes; OM + i is machine i
 const WORK = 80000, BUF = 4;
 
-// speed: work per tick (for miners, per ore tile covered); an item takes WORK.
+// speed: work per tick (for miners, per ore tile covered); one batch takes WORK.
+// a, b: items each input takes, na, nb: how many a batch uses. Slot a holds one kind at a time, unless a machine
+// has a single product. In b, everything is worth the same. make: product, by kind in slot a if it varies.
+const SMELT = { [ORE]: PLATE, [IDUST]: PLATE, [COPPER]: CPLATE, [CDUST]: CPLATE };
+const smelter = { group: 'make', a: [ORE, IDUST, COPPER, CDUST], na: 1, make: SMELT };
 const DEFS = {
   belt:    { name: 'Belt', cost: 1, desc: '5 items/s. Drag from a source to a destination. It only connects to those two, never to what it passes.' },
   bridge:  { name: 'Bridge', cost: BRIDGE_COST, desc: `Crosses over anything in a straight line, up to ${MAX_BRIDGE} tiles. Drag from where it starts to where it lands, then connect belts to its ends.` },
   miner:   { name: 'Miner', cost: 10, speed: 1000, group: 'mine', desc: '0.5/s on 4 ore tiles. No power needed.' },
   drill:   { name: 'Electric drill', cost: 35, speed: 4000, power: 3, group: 'mine', desc: '2/s on 4 ore tiles. Uses 3 power.' },
-  furnace: { name: 'Coal furnace', cost: 20, speed: 8000, group: 'smelt', desc: 'Turns 1 ore into 1 plate, 1 per second (2 full miners). Burns 1 coal per 5 plates.' },
-  arc:     { name: 'Arc furnace', cost: 50, speed: 20000, power: 5, group: 'smelt', desc: 'Turns 1 ore into 1 plate, 2.5 per second (5 full miners). Uses 5 power, no coal.' },
-  gen:     { name: 'Coal generator', cost: 60, supply: 12, desc: 'Makes 12 power. Burns up to 0.4 coal/s.' },
+  furnace: { name: 'Coal furnace', cost: 20, speed: 8000, ...smelter, b: [COAL], desc: 'Turns 1 ore into 1 plate, 1 per second (2 full miners). Burns 1 coal per 5 plates.' },
+  arc:     { name: 'Arc furnace', cost: 50, speed: 20000, power: 5, ...smelter, desc: 'Turns 1 ore into 1 plate, 2.5 per second (5 full miners). Uses 5 power, no coal.' },
+  gen:     { name: 'Coal generator', cost: 60, supply: 12, b: [COAL], desc: 'Makes 12 power. Burns up to 0.4 coal/s.' },
   solar:   { name: 'Solar panel', cost: 25, supply: 2, desc: 'Makes 2 power. No fuel, no belts.' },
+  crusher: { name: 'Crusher', cost: 25, speed: 16000, power: 2, group: 'make', a: [ORE, COPPER], na: 1, make: { [ORE]: IDUST, [COPPER]: CDUST }, yield: 2, desc: 'Turns 1 ore into 2 crushed ore, up to 2 ore per second. Smelt crushed ore like ore. Uses 2 power.' },
+  wire:    { name: 'Wire mill', cost: 20, speed: 8000, power: 1, group: 'make', a: [CPLATE], na: 1, make: { [CPLATE]: WIRE }, yield: 2, desc: 'Turns 1 copper plate into 2 wire, 1 plate per second. An assembler takes wire in place of copper plates. Uses 1 power.' },
+  asm:     { name: 'Assembler', cost: 60, speed: 8000, power: 4, group: 'make', a: [PLATE], na: 1, b: [CPLATE, WIRE], nb: 3, make: { [PLATE]: CIRCUIT }, desc: 'Turns 1 iron plate and 3 copper plates or wire into 1 circuit, 1 per second. Uses 4 power.' },
+  mill:    { name: 'Steel mill', cost: 80, speed: 4000, group: 'make', a: [PLATE], na: 2, b: [COAL], nb: 1, make: { [PLATE]: STEEL }, desc: 'Turns 2 iron plates and 1 coal into 1 steel, 1 every 2 seconds. No power needed.' },
+  blast:   { name: 'Blast furnace', cost: 90, speed: 8000, power: 5, group: 'make', a: [ORE, IDUST], na: 2, b: [COAL], nb: 1, make: { [ORE]: STEEL, [IDUST]: STEEL }, desc: 'Turns 2 iron ore (or crushed iron) and 1 coal into 1 steel, 1 per second. Uses 5 power.' },
   remove:  { name: 'Demolish', cost: 0, desc: 'Drag a box. Refunds half the cost.' },
 };
 const UPGRADE = { drill: 'miner', arc: 'furnace' };
 
-const ground = new Uint8Array(N);
-function patch(x, y, rows, type) {
-  rows.forEach((r, j) => [...r].forEach((ch, i) => { if (ch === '#') ground[(y + j) * W + x + i] = type; }));
+for (const l of LEVELS) {
+  l.goals = Object.entries(l.goal).map(([i, n]) => [+i, n]);
+  l.ground = new Uint8Array(N);
+  for (const [x, y, rows, type] of l.patches)
+    rows.forEach((r, j) => [...r].forEach((ch, i) => { if (ch === '#') l.ground[(y + j) * W + x + i] = type; }));
 }
-patch(5, 4, ['.####', '#####', '#####', '####.'], ORE);
-patch(26, 13, ['..####.', '.######', '#######', '#######', '######.', '..###..'], ORE);
-patch(11, 14, ['###', '###', '###'], COAL);
-patch(25, 2, ['.####', '#####', '#####', '.###.'], COAL);
 
 const inHub = (x, y) => x >= HUB.x && x < HUB.x + HUB.s && y >= HUB.y && y < HUB.y + HUB.s;
 const DX = [1, 0, -1, 0], DY = [0, 1, 0, -1];
@@ -44,9 +52,10 @@ const side = (a, b) => { const dx = b % W - a % W; return dx > 0 ? 0 : dx < 0 ? 
 const quad = (x, y) => [y * W + x, y * W + x + 1, (y + 1) * W + x, (y + 1) * W + x + 1];
 
 const NONE = []; // link lists are replaced, never mutated, so snapshots can share them
-function newWorld() {
+function newWorld(level = LEVELS[0]) {
   const w = {
-    tick: 0, stock: START, delivered: 0, wasted: 0, qi: 0, lastPlate: 0,
+    level, got: {}, // goal items in the hub, other than plates
+    tick: 0, stock: START, delivered: 0, wasted: 0, qi: 0, lastPlate: 0, lastGoal: 0,
     out: new Array(N).fill(NONE),  // cells each belt sends to
     feed: new Array(N).fill(NONE), // machine cells each belt loads from
     belt: new Uint8Array(N), s0: new Uint8Array(N), s1: new Uint8Array(N),
@@ -60,6 +69,7 @@ function newWorld() {
 function clone(w) {
   const o = Object.assign({}, w);
   for (const k of ['out', 'feed', 'belt', 's0', 's1', 'rr', 'src', 'from', 'mv']) o[k] = w[k].slice();
+  o.got = Object.assign({}, w.got);
   o.machines = w.machines.map(m => Object.assign({}, m));
   return o;
 }
@@ -72,7 +82,7 @@ function rebuild(w) {
   for (let c = 0; c < N; c++) if (w.belt[c]) { occ[c] = OBELT; cells.push(c); }
   w.machines.forEach((m, i) => quad(m.x, m.y).forEach(c => { occ[c] = OM + i; }));
   // Links whose other end is missing stay stored but do nothing until something stands there.
-  const pipes = [], sides = new Uint8Array(N), flow = {}, taps = {}, sources = {};
+  const pipes = [], sides = new Uint8Array(N), flow = new Array(N).fill(NONE), taps = flow.slice(), sources = flow.slice(), tapped = [];
   const links = w.machines.map(() => ({ belts: [], mach: [], hub: false }));
   for (const c of cells) { flow[c] = []; taps[c] = []; sources[c] = []; }
   for (const c of cells) {
@@ -100,17 +110,20 @@ function rebuild(w) {
     for (const c of quad(m.x, m.y)) for (let d = 0; d < 4; d++) {
       const n = nb(c, d); if (n < 0) continue;
       const o = occ[n], j = o - OM;
-      if (o === OHUB) { if (!L.hub && DEFS[m.t].group === 'smelt') touch.push([c, n]); L.hub = true; }
-      else if (j >= 0 && j !== i && DEFS[m.t].group && !L.mach.includes(j) && accepts(w.machines[j].t, m.item)) { L.mach.push(j); touch.push([c, n]); }
+      if (o === OHUB) { if (!L.hub && makes(m).some(it => counts(w, it))) touch.push([c, n]); L.hub = true; }
+      else if (j >= 0 && j !== i && DEFS[m.t].group && !L.mach.includes(j) && makes(m).some(it => accepts(w.machines[j].t, it))) { L.mach.push(j); touch.push([c, n]); }
     }
   });
-  w.topo = { occ, pipes, sides, flow, taps, sources, order, links, touch };
+  for (const c of order) if (taps[c].length) tapped.push(c);
+  w.topo = { occ, pipes, sides, flow, taps, tapped, sources, order, links, touch };
 }
 
-function oreUnder(x, y) {
-  let a = 0, b = 0;
-  for (const c of quad(x, y)) { if (ground[c] === ORE) a++; else if (ground[c] === COAL) b++; }
-  return b > a ? { item: COAL, tiles: b } : { item: ORE, tiles: a };
+// The kind of ore covering most of a 2x2 spot, and how many tiles of it.
+function oreUnder(level, x, y) {
+  const n = {}; let item = ORE;
+  for (const c of quad(x, y)) { const t = level.ground[c]; if (t) n[t] = (n[t] || 0) + 1; }
+  for (const t in n) if (n[t] > (n[item] || 0)) item = +t;
+  return { item, tiles: n[item] || 0 };
 }
 const span = (a, b) => Math.abs(a % W - b % W) + Math.abs((a / W | 0) - (b / W | 0));
 const isJump = (a, b) => span(a, b) > 1;
@@ -162,7 +175,7 @@ function check(w, it) {
     if (!p.length && occ[it.end] !== OBELT) return no('The belt it connects to is missing');
     const src = it.from >= 0 ? occ[it.from] : EMPTY, dst = it.end >= 0 ? occ[it.end] : EMPTY;
     if (src >= OM && !DEFS[w.machines[src - OM].t].group) return no(`${DEFS[w.machines[src - OM].t].name}: nothing to carry away`);
-    if (dst >= OM) { const t = w.machines[dst - OM].t; if (!accepts(t, ORE) && !accepts(t, COAL)) return no(`${DEFS[t].name}: takes no deliveries`); }
+    if (dst >= OM) { const t = w.machines[dst - OM].t; if (!DEFS[t].a && !DEFS[t].b) return no(`${DEFS[t].name}: takes no deliveries`); }
     // Priced by what is drawn: half a plate per half segment, rounded up per order.
     const isBelt = c => w.belt[c] || p.includes(c);
     let halves = 0, len = 0, bridge = 0, splits = 0;
@@ -184,7 +197,7 @@ function check(w, it) {
   }
   if (it.x < 0 || it.y < 0 || it.x > W - 2 || it.y > H - 2) return no('Outside the map');
   const d = DEFS[it.t];
-  if (d.group === 'mine' && !oreUnder(it.x, it.y).tiles) return no('Needs ore or coal underneath');
+  if (d.group === 'mine' && !oreUnder(w.level, it.x, it.y).tiles) return no('Needs ore or coal underneath');
   const cs = quad(it.x, it.y), old = occ[cs[0]] >= OM ? w.machines[occ[cs[0]] - OM] : null;
   if (old && UPGRADE[it.t] === old.t && old.x === it.x && old.y === it.y)
     return { ok: true, cost: d.cost - (DEFS[old.t].cost >> 1), upgrade: true };
@@ -208,8 +221,8 @@ function apply(w, it, qi) {
     const there = n => w.belt[n] || inHub(n % W, n / W | 0) || w.machines.some(m => quad(m.x, m.y).includes(n));
     for (let c = 0; c < N; c++) if (w.belt[c]) { w.out[c] = w.out[c].filter(there); w.feed[c] = w.feed[c].filter(there); }
   } else {
-    const m = { t: it.t, x: it.x, y: it.y, qi, ore: 0, coal: 0, fuel: 0, out: 0, prog: 0, rr: 0, busy: 0, born: w.tick, st: 'idle', item: PLATE, tiles: 0 };
-    if (DEFS[it.t].group === 'mine') { const u = oreUnder(it.x, it.y); m.item = u.item; m.tiles = u.tiles; }
+    const m = { t: it.t, x: it.x, y: it.y, qi, a: 0, b: 0, kind: 0, fuel: 0, out: 0, prog: 0, rr: 0, busy: 0, born: w.tick, st: 'idle', item: 0, tiles: 0 };
+    if (DEFS[it.t].group === 'mine') { const u = oreUnder(w.level, it.x, it.y); m.item = u.item; m.tiles = u.tiles; }
     const i = w.machines.findIndex(o => o.x === it.x && o.y === it.y);
     if (i >= 0) w.machines[i] = m; else w.machines.push(m);
   }
@@ -217,13 +230,18 @@ function apply(w, it, qi) {
 }
 
 function deliver(w, item) {
-  if (item === PLATE) { w.stock++; w.delivered++; w.lastPlate = w.tick; } else w.wasted++;
+  if (item === PLATE) { w.stock++; w.delivered++; w.lastPlate = w.tick; }
+  else if (w.level.goal[item]) { w.got[item] = (w.got[item] || 0) + 1; if (w.got[item] <= w.level.goal[item]) w.lastGoal = w.tick; }
+  else w.wasted++;
 }
+const have = (w, item) => item === PLATE ? w.stock : w.got[item] || 0;
+const goalMet = w => w.level.goals.every(([i, n]) => have(w, i) >= n);
+const counts = (w, item) => item === PLATE || w.level.goal[item] > 0; // worth something in the hub
 
 function stepBelts(w) {
-  const { occ, sources, order, flow, taps } = w.topo, { s0, s1, rr, from, mv } = w;
+  const { occ, sources, order, flow, taps, tapped } = w.topo, { s0, s1, rr, from, mv } = w;
   // Connected machines take what they need first, the rest travels on.
-  for (const c of order) for (const i of taps[c]) if (s1[c] && wants(w.machines[i], s1[c])) { take(w.machines[i], s1[c]); s1[c] = 0; }
+  for (const c of tapped) for (const i of taps[c]) if (s1[c] && wants(w.machines[i], s1[c])) { take(w.machines[i], s1[c]); s1[c] = 0; }
   for (const c of order) {
     const F = flow[c], split = F.length > 1;
     mv[c] = 0;
@@ -247,9 +265,15 @@ function stepBelts(w) {
   }
 }
 
-const accepts = (t, item) => item === ORE ? DEFS[t].group === 'smelt' : item === COAL && (t === 'furnace' || t === 'gen');
-const wants = (m, item) => accepts(m.t, item) && (item === ORE ? m.ore : m.coal) < BUF;
-const take = (m, item) => { if (item === ORE) m.ore++; else m.coal++; };
+for (const k in DEFS) { // lookups by item, for speed
+  const d = DEFS[k]; d.inA = []; d.takes = [];
+  for (const i in ITEMS) { d.inA[i] = !!d.a && d.a.includes(+i); d.takes[i] = d.inA[i] || (!!d.b && d.b.includes(+i)); }
+  d.single = !!d.make && new Set(Object.values(d.make)).size === 1;
+}
+const accepts = (t, item) => DEFS[t].takes[item];
+const makes = m => DEFS[m.t].group === 'mine' ? [m.item] : DEFS[m.t].make ? Object.values(DEFS[m.t].make) : [];
+const wants = (m, item) => { const d = DEFS[m.t]; return d.takes[item] && (d.inA[item] ? m.a < BUF && (!m.a || m.kind === item || d.single) : m.b < BUF); };
+const take = (m, item) => { if (DEFS[m.t].inA[item]) { m.a++; m.kind = item; } else m.b++; };
 
 function stepMachines(w) {
   const { links } = w.topo, M = w.machines, { s0, s1, mv, from } = w;
@@ -259,11 +283,16 @@ function stepMachines(w) {
     const m = M[i], d = DEFS[m.t];
     if (m.t === 'solar') { solar += d.supply; m.st = 'ok'; }
     else if (m.t === 'gen') {
-      if (m.fuel <= 0 && m.coal > 0) { m.coal--; m.fuel += 25000; }
-      if (m.fuel > 0) { gens += d.supply; m.st = 'ok'; } else m.st = 'coal';
+      if (m.fuel <= 0 && m.b > 0) { m.b--; m.fuel += 25000; }
+      if (m.fuel > 0) { gens += d.supply; m.st = 'ok'; } else m.st = 'b';
     } else {
-      if (m.t === 'furnace' && m.fuel <= 0 && m.coal > 0) { m.coal--; m.fuel += 5; }
-      m.st = m.out >= 2 ? (links[i].belts.length || links[i].mach.length || (links[i].hub && m.item === PLATE) ? 'full' : 'noout') : d.group === 'smelt' && !m.ore ? 'ore' : m.t === 'furnace' && m.fuel <= 0 ? 'coal' : 'ok';
+      if (m.t === 'furnace' && m.fuel <= 0 && m.b > 0) { m.b--; m.fuel += 5; }
+      const L = links[i], next = d.make && m.a ? d.make[m.kind] : m.item;
+      // a new kind of product waits until the last of the old kind is out
+      if (m.out >= 2 || (m.out && next !== m.item)) m.st = L.belts.length || L.mach.length || (L.hub && d.make && counts(w, m.item)) ? 'full' : 'noout';
+      else if (d.make && m.a < d.na) m.st = 'a';
+      else if (m.t === 'furnace' ? m.fuel <= 0 : d.nb && m.b < d.nb) m.st = 'b';
+      else m.st = 'ok';
       if (d.power && m.st === 'ok') demand += d.power;
     }
   }
@@ -280,13 +309,13 @@ function stepMachines(w) {
       m.busy += k;
       m.prog += Math.floor(d.speed * (m.tiles || 1) * k / 1000);
       if (m.prog >= WORK) {
-        m.prog -= WORK; m.out++;
-        if (d.group === 'smelt') { m.ore--; if (m.t === 'furnace') m.fuel--; }
+        m.prog -= WORK; m.out += d.yield || 1;
+        if (d.make) { m.item = d.make[m.kind]; m.a -= d.na; if (d.nb) m.b -= d.nb; if (m.t === 'furnace') m.fuel--; }
       }
     }
     if (!m.out) continue;
     const L = links[i];
-    if (m.item === PLATE && L.hub) { while (m.out) { m.out--; deliver(w, PLATE); } continue; }
+    if (L.hub && d.make && counts(w, m.item)) { while (m.out) { m.out--; deliver(w, m.item); } continue; }
     const belts = L.belts, nM = L.mach.length, n = belts.length + nM;
     for (let k = 0; k < n; k++) {
       const j = (m.rr + k) % n;
@@ -303,11 +332,14 @@ function stepMachines(w) {
 // Advance one tick. log[i] receives when each queue item was built, or why not.
 function step(w, queue, log) {
   while (w.qi < queue.length) {
-    const it = queue[w.qi], r = check(w, it);
+    const it = queue[w.qi];
+    // nothing changes the layout while an order waits for plates, so check it once
+    if (!w.pend || w.pend.it !== it || w.pend.qi !== w.qi) w.pend = { it, qi: w.qi, r: check(w, it) };
+    const r = w.pend.r;
     if (!r.ok) { if (log) log[w.qi] = { blocked: r.why }; w.qi++; continue; }
     if (w.stock < r.cost) break;
     w.stock -= r.cost;
-    apply(w, it, w.qi);
+    apply(w, it, w.qi); w.pend = null;
     if (log) log[w.qi] = { tick: w.tick, cost: r.cost, len: r.len };
     w.qi++;
   }
@@ -316,25 +348,34 @@ function step(w, queue, log) {
   w.tick++;
 }
 
+// Items towards the goal so far; surplus of one does not make up for another. Plates count as delivered, not net.
+function progress(w) {
+  let n = 0;
+  for (const [i, need] of w.level.goals) n += i === PLATE ? w.delivered : Math.min(need, have(w, i));
+  return n;
+}
+
 function run(queue, opt = {}) {
-  const w = newWorld(), log = [], curve = [], snaps = [], max = opt.maxTicks || MAX_TICKS;
+  const w = newWorld(opt.level), log = [], curve = [], goalCurve = [], snaps = [], max = opt.maxTicks || Math.max(MAX_TICKS, w.level.medals[2].ticks * 1.2);
   let finish = null;
   while (w.tick < max) {
     if (opt.record) {
       if (w.tick % 100 === 0) snaps.push(clone(w));
-      if (w.tick % 10 === 0) curve.push(w.delivered);
+      if (w.tick % 10 === 0) { curve.push(w.delivered); goalCurve.push(progress(w)); }
     }
     step(w, queue, log);
-    if (w.stock >= GOAL && w.qi >= queue.length) { finish = w.tick; break; }
-    if (w.tick - w.lastPlate > STALL_TICKS) break;
+    if (w.qi >= queue.length && goalMet(w)) { finish = w.tick; break; }
+    // Plates count as progress while something still needs them.
+    const money = w.qi < queue.length || w.stock < (w.level.goal[PLATE] || 0);
+    if (w.tick - Math.max(w.lastGoal, money ? w.lastPlate : 0) > STALL_TICKS) break;
   }
-  curve.push(w.delivered);
-  return { finish, log, curve, snaps, end: w.tick, final: w };
+  curve.push(w.delivered); goalCurve.push(progress(w));
+  return { finish, log, curve, goalCurve, snaps, end: w.tick, final: w };
 }
 
 // Layout after the first k orders, ignoring cost and time.
-function layoutAt(queue, k) {
-  const w = newWorld();
+function layoutAt(queue, k, level) {
+  const w = newWorld(level);
   for (let i = 0; i < k; i++) if (check(w, queue[i]).ok) apply(w, queue[i], i);
   return w;
 }
@@ -385,6 +426,6 @@ function route(w, from, to, avoid) {
   return { t: 'belt', from: machine ? src[first] : -1, path: path.reverse(), end: best.end };
 }
 
-root.Sim = { W, H, N, TPS, GOAL, START, ORE, PLATE, COAL, HUB, DEFS, EMPTY, OHUB, OBELT, OM, ground, newWorld, clone, step, run, check, apply, layoutAt, route, oreUnder, quad, nb, side, isJump, isLine, pipesOf, MAX_BRIDGE, SPLIT_COST };
+root.Sim = { W, H, N, TPS, START, ...L, have, goalMet, counts, accepts, HUB, DEFS, EMPTY, OHUB, OBELT, OM, newWorld, clone, step, run, check, apply, layoutAt, route, oreUnder, quad, nb, side, isJump, isLine, pipesOf, MAX_BRIDGE, SPLIT_COST };
 if (typeof module !== 'undefined') module.exports = root.Sim;
 })(typeof window !== 'undefined' ? window : globalThis);
