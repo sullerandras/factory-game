@@ -136,7 +136,7 @@ function drawTools() {
   $('tools').innerHTML = '';
   tools().forEach(t => {
     const b = document.createElement('button');
-    b.innerHTML = (t === 'select' ? 'Select' : DEFS[t].name) + (t !== 'select' && DEFS[t].cost ? `<i>${DEFS[t].cost}</i>` : '');
+    b.innerHTML = icon(t) + (t === 'select' ? 'Select' : DEFS[t].name) + (t !== 'select' && DEFS[t].cost ? `<i>${DEFS[t].cost}</i>` : '');
     b.title = 'Key ' + KEYS[t].toUpperCase(); b.className = tool === t ? 'on' : '';
     b.onclick = () => setTool(t); $('tools').append(b);
   });
@@ -180,7 +180,7 @@ function drawList() {
     r.className = 'row' + (!l || l.blocked ? ' err' : ''); r.draggable = true; r.tabIndex = 0;
     if (i === sel) r.style.background = '#3a454a';
     const val = l && l.blocked ? '' : valueHtml(values[i]);
-    r.innerHTML = `<span class="n">${i + 1}</span><span class="sw" style="background:${COL[it.t]}"></span><span class="name">${DEFS[it.t].name}${l && l.len ? ' ×' + l.len : ''}</span><span class="t">${!l ? 'never' : l.blocked ? 'blocked' : fmt(l.tick)}</span><span class="v">${val}</span><button title="Delete order">×</button>`;
+    r.innerHTML = `<span class="n">${i + 1}</span>${icon(it.t)}<span class="name">${DEFS[it.t].name}${l && l.len ? ' ×' + l.len : ''}</span><span class="t">${!l ? 'never' : l.blocked ? 'blocked' : fmt(l.tick)}</span><span class="v">${val}</span><button title="Delete order">×</button>`;
     if (!l) r.title = whyNever(i); else if (l.blocked) r.title = l.blocked;
     r.onclick = () => setCursor(i + 1, i);
     r.onkeydown = e => {
@@ -225,7 +225,7 @@ function hud() {
 }
 
 // ---------- map ----------
-const cv = $('map'), g = cv.getContext('2d'); let Z = 24;
+const cv = $('map'); let g = cv.getContext('2d'), Z = 24; // g: what the drawing functions draw on
 function resize() {
   const r = $('wrap').getBoundingClientRect(), dpr = devicePixelRatio || 1;
   Z = Math.max(8, Math.floor(Math.min(r.width / W, r.height / H)));
@@ -237,30 +237,117 @@ const DX = [1, 0, -1, 0], DY = [0, 1, 0, -1];
 const cx = c => (c % W + .5) * Z, cy = c => ((c / W | 0) + .5) * Z;
 function rr(x, y, w, h, r) { g.beginPath(); g.roundRect(x, y, w, h, r); }
 
+// Pictures, in units of 1/48 of a machine around its centre. n: work done so far, to animate with.
+const poly = (col, ...p) => { g.fillStyle = col; g.beginPath(); for (let i = 0; i < p.length; i += 2) g.lineTo(p[i], p[i + 1]); g.closePath(); g.fill(); };
+const line = (col, w, ...p) => { g.strokeStyle = col; g.lineWidth = w; g.beginPath(); for (let i = 0; i < p.length; i += 2) g.lineTo(p[i], p[i + 1]); g.stroke(); };
+const disc = (col, x, y, r) => { g.fillStyle = col; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); };
+const slab = (col, x, y, w, h) => { g.fillStyle = col; g.fillRect(x, y, w, h); };
+const bolt = (x, y, k) => poly('#ffe14d', ...[3, -11, -6, 2, 0, 2, -3, 11, 7, -3, 1, -3].map((v, i) => v * k + (i & 1 ? y : x)));
+function flame(x, y, k) { // y: its foot
+  for (const [col, q] of [['#ff7a2e', k], ['#ffd84d', k * .55]]) {
+    g.fillStyle = col; g.beginPath(); g.moveTo(x, y - 16 * q); g.quadraticCurveTo(x + 11 * q, y - 5 * q, x + 5 * q, y); g.lineTo(x - 5 * q, y); g.quadraticCurveTo(x - 11 * q, y - 5 * q, x, y - 16 * q); g.fill();
+  }
+}
+function cog(x, y, r, a) {
+  g.save(); g.translate(x, y); g.rotate(a);
+  for (let i = 0; i < 4; i++) { slab('#d5dadb', -r, -1.8, 2 * r, 3.6); g.rotate(Math.PI / 4); }
+  disc('#d5dadb', 0, 0, r * .75); disc('#3a4245', 0, 0, r * .3); g.restore();
+}
+const PICTURE = {
+  miner(n) { // pickaxe
+    g.rotate(Math.sin(n * 2) * .25);
+    line('#a8713d', 4, -11, 13, 6, -6);
+    g.strokeStyle = '#e8eeee'; g.lineWidth = 4.5; g.beginPath(); g.moveTo(-7, -13); g.quadraticCurveTo(10, -13, 13, 8); g.stroke();
+  },
+  drill(n) { // motor with a drill bit
+    slab('#ffd34d', -10, -17, 20, 11); slab('#3a4245', -6, -14, 12, 2); slab('#3a4245', -6, -11, 12, 2);
+    poly('#e8eeee', -8, -5, 8, -5, 0, 17);
+    for (let i = 0; i < 3; i++) { const y = -4 + (i * 6 + n * 6) % 18, r = 8 * (13 - y) / 18; line('#66757a', 2, -r, y, r, y + 3); }
+  },
+  furnace() { // brick oven with a fire in it
+    slab('#d9826c', -15, -13, 30, 29); slab('#d9826c', 5, -18, 7, 6);
+    for (const y of [-7, -1]) line('#8a3f33', 1.3, -15, y, 15, y);
+    for (const [x, y] of [[-7, -13], [3, -13], [-11, -7], [11, -7]]) line('#8a3f33', 1.3, x, y, x, y + 6);
+    g.fillStyle = '#1b1210'; g.beginPath(); g.arc(0, 6, 9, Math.PI, 0); g.lineTo(9, 16); g.lineTo(-9, 16); g.fill();
+    flame(0, 16, 1);
+  },
+  arc(n) { // three electrodes sparking into a pot of molten metal
+    for (const x of [-9, 0, 9]) slab('#dfe5e6', x - 2, -18, 4, 13);
+    const j = Math.sin(n * 9) * 1.5;
+    for (const x of [-9, 0, 9]) line('#8fe9ff', 2, x, -5, x + 2.5 + j, -2, x - 2.5 + j, 1, x, 5);
+    poly('#7d898d', -16, 3, 16, 3, 11, 17, -11, 17); slab('#ff9a3d', -14, 3, 28, 4);
+  },
+  gen(n) { // power station: chimney, smoke, lightning
+    for (let i = 0; i < 2; i++) disc('#c9d0d1', -9 + i * 6, -14 - i * 2 + Math.sin(n * 2 + i), 3 + i);
+    slab('#e3e7e8', -13, -10, 7, 16); slab('#d0564a', -13, -8, 7, 3);
+    slab('#aeb8bb', -16, 1, 32, 16); bolt(5, 5, .95);
+  },
+  solar() { // tilted panel on a stand
+    line('#c9d0d1', 3, 0, 8, 0, 16); line('#c9d0d1', 3, -7, 16, 7, 16);
+    poly('#e3e7e8', -12, -15, 12, -15, 18, 10, -18, 10); poly('#1f4f9e', -10.5, -13, 10.5, -13, 15.5, 8, -15.5, 8);
+    line('#a9cdf5', 1.3, -3.5, -13, -5, 8); line('#a9cdf5', 1.3, 3.5, -13, 5, 8);
+    for (const [y, r] of [[-6, 12], [1, 14]]) line('#a9cdf5', 1.3, -r, y, r, y);
+  },
+  crusher(n) { // a rock going between two toothed rollers
+    poly('#5fb0d9', -6, -11, -2, -17, 5, -16, 7, -10, 1, -6);
+    cog(-8.5, 3, 9, n * 2); cog(8.5, 3, 9, -n * 2 + Math.PI / 8);
+    for (const [x, y] of [[-4, 15], [1, 17], [5, 14]]) disc('#a9d6ec', x, y, 1.8);
+  },
+  wire() { // spool
+    slab('#ff9f4a', -10, -11, 20, 22);
+    for (let y = -8; y < 11; y += 4) line('#a3541c', 1.4, -10, y + 1, 10, y - 1);
+    slab('#e3e7e8', -14, -16, 28, 5); slab('#e3e7e8', -14, 11, 28, 5);
+    line('#ff9f4a', 2, 10, 8, 16, 8, 16, 17);
+  },
+  asm(n) { // robot arm over a circuit board
+    slab('#2f9e55', -3, 11, 20, 5); slab('#15191b', 4, 7, 7, 4);
+    slab('#e3e7e8', -17, 12, 11, 4);
+    const x = 7 + Math.sin(n * 2) * 2;
+    line('#ffb03b', 4.5, -11, 11, -8, -9, x, -11); line('#e3e7e8', 2.5, x, -11, x, -3); line('#e3e7e8', 2, x - 4, 2, x - 4, -3, x + 4, -3, x + 4, 2);
+    disc('#3a4245', -8, -9, 2.6); disc('#3a4245', x, -11, 2.2);
+  },
+  mill() { // steel beam, end on
+    poly('#9fb0cc', -14, -9, -8, -15, 16, -15, 10, -9); poly('#6e7f9e', 10, -9, 16, -15, 16, -10, 10, -3);
+    poly('#6e7f9e', 3, -3, 9, -3, 9, 5, 3, 9); poly('#9fb0cc', 3, 9, 9, 3, 16, 3, 10, 9); poly('#6e7f9e', 10, 9, 16, 3, 16, 9, 10, 15);
+    slab('#e4ebf7', -14, -9, 24, 6); slab('#e4ebf7', -5, -3, 8, 12); slab('#e4ebf7', -14, 9, 24, 6);
+  },
+  blast() { // tall tapered tower, tapped at the foot
+    line('#aeb8bb', 3, 4, -14, 14, -14, 14, 12);
+    poly('#d5dadb', -5, -18, 5, -18, 10, 6, 7, 16, -7, 16, -10, 6);
+    for (const [y, r] of [[-10, 6.5], [-3, 8]]) line('#7a8589', 1.8, -r, y, r, y);
+    disc('#1b1210', 0, 9, 6); flame(0, 14, .65);
+    line('#ff9a3d', 3, -6, 16, -17, 16);
+  },
+  belt() { slab('#56666b', -20, -10, 40, 20); for (const x of [-11, 1, 13]) line('#e3e7e8', 3.5, x - 4, -6, x + 2, 0, x - 4, 6); },
+  bridge() { // an arch over a crossing belt
+    slab('#56666b', -6, -4, 12, 24); line('#e3e7e8', 3, -4, 13, 0, 8, 4, 13);
+    g.strokeStyle = COL.bridge; g.lineWidth = 7; g.beginPath(); g.moveTo(-19, 11); g.quadraticCurveTo(0, -26, 19, 11); g.stroke();
+  },
+  remove() { line(COL.remove, 7, -12, -12, 12, 12); line(COL.remove, 7, 12, -12, -12, 12); },
+  select() { poly('#f2f4f3', -9, -17, 13, 4, 3, 5, 9, 16, 4, 18, -1, 7, -9, 13); },
+};
+function drawBody(t, n) {
+  g.lineCap = g.lineJoin = 'round';
+  if (DEFS[t] && !S.isLine({ t }) && t !== 'remove') { g.fillStyle = COL[t]; rr(-22.5, -22.5, 45, 45, 4); g.fill(); g.fillStyle = '#1a2023c8'; rr(-19.5, -19.5, 39, 39, 3); g.fill(); }
+  PICTURE[t](n);
+}
 function drawMachine(t, x, y, m) {
   const px = x * Z, py = y * Z, s = 2 * Z, k = Z / 24;
-  g.fillStyle = COL[t]; rr(px + 1.5, py + 1.5, s - 3, s - 3, 4 * k); g.fill();
-  g.fillStyle = '#0005'; rr(px + 6 * k, py + 6 * k, s - 12 * k, s - 12 * k, 3 * k); g.fill();
-  g.save(); g.translate(px + Z, py + Z); g.scale(k, k);
-  g.strokeStyle = g.fillStyle = '#fffd'; g.lineWidth = 2.5; g.lineCap = g.lineJoin = 'round'; g.beginPath();
-  const spin = m && m.st === 'ok' ? m.busy / 9000 : 0;
-  if (t === 'miner' || t === 'drill') {
-    g.rotate(spin); const n = t === 'miner' ? 3 : 6;
-    for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2; g.moveTo(0, 0); g.lineTo(Math.cos(a) * 10, Math.sin(a) * 10); } g.stroke();
-  } else if (t === 'furnace') { g.moveTo(0, -10); g.quadraticCurveTo(11, 2, 5, 9); g.lineTo(-5, 9); g.quadraticCurveTo(-11, 2, 0, -10); g.fill(); }
-  else if (t === 'arc') { g.moveTo(-10, -4); g.lineTo(-4, 5); g.lineTo(0, -5); g.lineTo(4, 5); g.lineTo(10, -4); g.stroke(); }
-  else if (t === 'gen') { g.moveTo(3, -11); g.lineTo(-6, 2); g.lineTo(1, 2); g.lineTo(-3, 11); g.lineTo(7, -3); g.lineTo(0, -3); g.closePath(); g.fill(); }
-  else if (t === 'solar') { for (let i = -1; i < 2; i++) { g.moveTo(-10, i * 7); g.lineTo(10, i * 7); g.moveTo(i * 7, -10); g.lineTo(i * 7, 10); } g.lineWidth = 1.5; g.stroke(); }
-  else if (t === 'crusher') { g.moveTo(-10, -9); g.lineTo(-3, 0); g.lineTo(-10, 9); g.moveTo(10, -9); g.lineTo(3, 0); g.lineTo(10, 9); g.stroke(); }
-  else if (t === 'wire') { for (const r of [3, 6.5, 10]) { g.moveTo(r, 0); g.arc(0, 0, r, 0, 7); } g.lineWidth = 1.8; g.stroke(); }
-  else if (t === 'asm') { g.rect(-6, -6, 12, 12); for (const i of [-3, 3]) { g.moveTo(i, -6); g.lineTo(i, -11); g.moveTo(i, 6); g.lineTo(i, 11); g.moveTo(-6, i); g.lineTo(-11, i); g.moveTo(6, i); g.lineTo(11, i); } g.lineWidth = 2; g.stroke(); }
-  else if (t === 'mill') { g.moveTo(-10, 0); g.lineTo(10, 0); g.moveTo(4, -7); g.arc(0, -7, 4, 0, 7); g.moveTo(4, 7); g.arc(0, 7, 4, 0, 7); g.lineWidth = 2; g.stroke(); }
-  else if (t === 'blast') { g.moveTo(-5, -10); g.lineTo(5, -10); g.lineTo(9, 9); g.lineTo(-9, 9); g.closePath(); g.moveTo(-4, 4); g.lineTo(4, 4); g.stroke(); }
-  g.restore();
+  g.save(); g.translate(px + Z, py + Z); g.scale(k, k); drawBody(t, m ? m.busy / 9000 : 0); g.restore();
   if (m && m.st !== 'ok' && m.st !== 'idle') {
     g.fillStyle = m.st === 'full' ? '#f0b84a' : '#ff5a45'; g.strokeStyle = '#15191b'; g.lineWidth = 2;
     g.beginPath(); g.arc(px + s - 5 * k, py + 5 * k, 5 * k, 0, 7); g.fill(); g.stroke();
   }
+}
+// The same picture as on the map, for the toolbar and the order list.
+const icons = {};
+function icon(t) {
+  if (!icons[t]) {
+    const c = document.createElement('canvas'), map = g; c.width = c.height = 96;
+    g = c.getContext('2d'); g.translate(48, 48); g.scale(2, 2); drawBody(t, 0); g = map;
+    icons[t] = `<img class="ic" alt="" draggable="false" src="${c.toDataURL()}">`;
+  }
+  return icons[t];
 }
 // A belt tile is a pad plus one half segment per link: edge to centre for a source, centre to edge for a destination.
 function drawPad(c) {

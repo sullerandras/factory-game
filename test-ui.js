@@ -3,7 +3,7 @@ const vm = require('vm'), fs = require('fs'), assert = require('assert'), path =
 const store = {}, els = {}; let frameFn = null, now = 0;
 const ctx2d = new Proxy({}, { get: (o, k) => k in o ? o[k] : () => {}, set: (o, k, v) => { o[k] = v; return true; } });
 const mk = id => ({ id, style: {}, children: [], classList: { on: {}, add() {}, remove() {}, toggle(k, v) { this.on[k] = v; } }, clientWidth: 900, clientHeight: 76, offsetWidth: 100, offsetHeight: 50, scrollTop: 0,
-  getContext: () => ctx2d, getBoundingClientRect: () => ({ left: 0, top: 0, width: 864, height: 528 }), append(...a) { this.children.push(...a); },
+  getContext: () => ctx2d, toDataURL: () => 'data:', getBoundingClientRect: () => ({ left: 0, top: 0, width: 864, height: 528 }), append(...a) { this.children.push(...a); },
   querySelector() { return this._b || (this._b = mk('b')); }, querySelectorAll() { return this.children.filter(c => /^row/.test(c.className)); },
   setPointerCapture() {}, scrollIntoView() {}, blur() {}, set innerHTML(v) { this._h = v; this.children = []; }, get innerHTML() { return this._h; } });
 const boot = () => {
