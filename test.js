@@ -84,7 +84,14 @@ if (require.main === module) {
     assert.deepStrictEqual(make('asm', 100, fill(S.PLATE)), [10, S.CIRCUIT]);
     assert.deepStrictEqual(make('mill', 100, fill(S.PLATE)), [5, S.STEEL]);
     assert.deepStrictEqual(make('blast', 100, fill(S.IDUST)), [10, S.STEEL]);
-    let n = 0; const [a] = make('asm', 100, m => { if (!n) { m.a = 4; m.b = 4; m.kind = S.PLATE; n = 1; } }); assert.strictEqual(a, 1, 'one circuit uses 3 of 4 copper');
+    const once = (b, c, ticks = 100) => { let n = 0; return make('asm', ticks, m => { if (!n) { m.a = 4; m.b = b; m.c = c; m.kind = S.PLATE; n = 1; } })[0]; };
+    assert.deepStrictEqual(make('asm', 100, m => { m.a = m.c = 4; m.kind = S.PLATE; }), [5, S.CIRCUIT], 'half speed from copper plates');
+    assert.strictEqual(once(4, 0), 1, 'one circuit uses 3 of 4 wire');
+    assert.strictEqual(once(0, 4), 2, 'two circuits use 4 copper plates');
+    assert.strictEqual(once(2, 1), 0, 'the two recipes do not mix');
+    assert.strictEqual(once(2, 4), 2, 'leftover wire does not block copper plates');
+    assert.strictEqual(once(3, 2, 30), 2, 'wire first, then plates: 1 s + 2 s'); assert.strictEqual(once(3, 2, 29), 1);
+    let k = 0; make('asm', 25, m => { if (!k) { m.a = 4; m.c = 2; m.kind = S.PLATE; } if (k === 10) m.b = 3; if (k === 20) assert.deepStrictEqual([m.b, m.c], [3, 0], 'a batch keeps the recipe it started with'); k++; });
   }
   // the times to beat are real: every reference plan builds completely and finishes at par
   for (const level of S.LEVELS) {

@@ -520,7 +520,7 @@ function beltEnds(w, c) {
 }
 const STATUS = { ok: 'Working', idle: 'Just built', full: 'Output blocked: no free belt space', noout: 'Output not connected: drag a belt from it to a destination', power: 'Slowed: not enough power' };
 function waitsFor(m) {
-  const d = DEFS[m.t]; if (m.st === 'b') return d.b.map(i => S.ITEMS[i].name).join(' or ');
+  const d = DEFS[m.t]; if (m.st === 'b') return d.c ? `${d.nb} ${S.ITEMS[d.b[0]].name} or ${d.nc} ${S.ITEMS[d.c[0]].name}` : d.b.map(i => S.ITEMS[i].name).join(' or ');
   return d.a.includes(S.ORE) && d.a.includes(S.COPPER) ? 'ore' : d.a.map(i => S.ITEMS[i].name).join(' or ');
 }
 function tooltip(w, p) {

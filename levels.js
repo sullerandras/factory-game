@@ -39,8 +39,8 @@ const LEVELS = [
       [6, 15, ['##', '##'], COPPER],
       [14, 14, ['####', '####'], COAL],
     ] },
-  { id: 'circuits', name: 'Circuits', par: 6758, goal: { [CIRCUIT]: 400 }, tools: [...BASE, 'crusher', 'wire', 'asm'],
-    hint: 'New: circuits need 1 iron plate and 3 copper plates. Wire does the work of a copper plate, and you get 2 from each.',
+  { id: 'circuits', name: 'Circuits', par: 6108, goal: { [CIRCUIT]: 400 }, tools: [...BASE, 'crusher', 'wire', 'asm'],
+    hint: 'New: circuits need 1 iron plate and either 3 wire or 2 copper plates. Wire is twice as fast and uses less copper, but needs wire mills.',
     patches: [
       [8, 4, ['.####', '#####', '#####'], ORE],
       [26, 14, ['.####', '#####', '#####', '####.'], ORE],
@@ -48,7 +48,7 @@ const LEVELS = [
       [5, 13, ['##', '##'], COPPER],
       [13, 14, ['####', '####', '.###'], COAL],
     ] },
-  { id: 'steel', name: 'Steel', par: 6271, goal: { [CIRCUIT]: 200, [STEEL]: 400 }, tools: [...BASE, 'crusher', 'wire', 'asm', 'mill', 'blast'],
+  { id: 'steel', name: 'Steel', par: 6251, goal: { [CIRCUIT]: 200, [STEEL]: 400 }, tools: [...BASE, 'crusher', 'wire', 'asm', 'mill', 'blast'],
     hint: 'New: steel, made in a steel mill from plates or in a blast furnace straight from ore. You also need circuits.',
     patches: [
       [7, 4, ['.####', '#####', '####.'], ORE],

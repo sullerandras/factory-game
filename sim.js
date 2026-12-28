@@ -13,7 +13,8 @@ const WORK = 80000, BUF = 4;
 
 // speed: work per tick (for miners, per ore tile covered); one batch takes WORK.
 // a, b: items each input takes, na, nb: how many a batch uses. Slot a holds one kind at a time, unless a machine
-// has a single product. In b, everything is worth the same. make: product, by kind in slot a if it varies.
+// has a single product. make: product, by kind in slot a if it varies.
+// c, nc: a second recipe that uses these in place of b, at speedC. Used only for batches that start without enough b.
 const SMELT = { [ORE]: PLATE, [IDUST]: PLATE, [COPPER]: CPLATE, [CDUST]: CPLATE };
 const smelter = { group: 'make', a: [ORE, IDUST, COPPER, CDUST], na: 1, make: SMELT };
 const DEFS = {
@@ -26,9 +27,9 @@ const DEFS = {
   gen:     { name: 'Coal generator', cost: 60, supply: 12, b: [COAL], desc: 'Makes 12 power. Burns up to 0.4 coal/s.' },
   solar:   { name: 'Solar panel', cost: 25, supply: 2, desc: 'Makes 2 power. No fuel, no belts.' },
   crusher: { name: 'Crusher', cost: 25, speed: 16000, power: 2, group: 'make', a: [ORE, COPPER], na: 1, make: { [ORE]: IDUST, [COPPER]: CDUST }, yield: 2, desc: 'Turns 1 ore into 2 crushed ore, up to 2 ore per second. Smelt crushed ore like ore. Uses 2 power.' },
-  wire:    { name: 'Wire mill', cost: 20, speed: 8000, power: 1, group: 'make', a: [CPLATE], na: 1, make: { [CPLATE]: WIRE }, yield: 2, desc: 'Turns 1 copper plate into 2 wire, 1 plate per second. An assembler takes wire in place of copper plates. Uses 1 power.' },
-  asm:     { name: 'Assembler', cost: 60, speed: 8000, power: 4, group: 'make', a: [PLATE], na: 1, b: [CPLATE, WIRE], nb: 3, make: { [PLATE]: CIRCUIT }, desc: 'Turns 1 iron plate and 3 copper plates or wire into 1 circuit, 1 per second. Uses 4 power.' },
-  mill:    { name: 'Steel mill', cost: 80, speed: 4000, group: 'make', a: [PLATE], na: 2, b: [COAL], nb: 1, make: { [PLATE]: STEEL }, desc: 'Turns 2 iron plates and 1 coal into 1 steel, 1 every 2 seconds. No power needed.' },
+  wire:    { name: 'Wire mill', cost: 20, speed: 8000, power: 1, group: 'make', a: [CPLATE], na: 1, make: { [CPLATE]: WIRE }, yield: 2, desc: 'Turns 1 copper plate into 2 wire, 1 plate per second. Assemblers work twice as fast with wire as with copper plates. Uses 1 power.' },
+  asm:     { name: 'Assembler', cost: 60, speed: 8000, power: 4, group: 'make', a: [PLATE], na: 1, b: [WIRE], nb: 3, c: [CPLATE], nc: 2, speedC: 4000, make: { [PLATE]: CIRCUIT }, desc: 'Makes circuits, in one of two ways. With wire: 1 iron plate + 3 wire, 1 per second. Without: 1 iron plate + 2 copper plates, 0.5 per second. Uses 4 power.' },
+  mill:    { name: 'Steel mill', cost: 80, speed: 4000, group: 'make', a: [PLATE], na: 2, b: [COAL], nb: 1, make: { [PLATE]: STEEL }, desc: 'Turns 2 iron plates and 1 coal into 1 steel, 0.5 per second. No power needed.' },
   blast:   { name: 'Blast furnace', cost: 90, speed: 8000, power: 5, group: 'make', a: [ORE, IDUST], na: 2, b: [COAL], nb: 1, make: { [ORE]: STEEL, [IDUST]: STEEL }, desc: 'Turns 2 iron ore (or crushed iron) and 1 coal into 1 steel, 1 per second. Uses 5 power.' },
   remove:  { name: 'Demolish', cost: 0, desc: 'Drag a box. Refunds half the cost.' },
 };
@@ -221,7 +222,7 @@ function apply(w, it, qi) {
     const there = n => w.belt[n] || inHub(n % W, n / W | 0) || w.machines.some(m => quad(m.x, m.y).includes(n));
     for (let c = 0; c < N; c++) if (w.belt[c]) { w.out[c] = w.out[c].filter(there); w.feed[c] = w.feed[c].filter(there); }
   } else {
-    const m = { t: it.t, x: it.x, y: it.y, qi, a: 0, b: 0, kind: 0, fuel: 0, out: 0, prog: 0, rr: 0, busy: 0, born: w.tick, st: 'idle', item: 0, tiles: 0 };
+    const m = { t: it.t, x: it.x, y: it.y, qi, a: 0, b: 0, c: 0, rec: '', kind: 0, fuel: 0, out: 0, prog: 0, rr: 0, busy: 0, born: w.tick, st: 'idle', item: 0, tiles: 0 };
     if (DEFS[it.t].group === 'mine') { const u = oreUnder(w.level, it.x, it.y); m.item = u.item; m.tiles = u.tiles; }
     const i = w.machines.findIndex(o => o.x === it.x && o.y === it.y);
     if (i >= 0) w.machines[i] = m; else w.machines.push(m);
@@ -266,14 +267,16 @@ function stepBelts(w) {
 }
 
 for (const k in DEFS) { // lookups by item, for speed
-  const d = DEFS[k]; d.inA = []; d.takes = [];
-  for (const i in ITEMS) { d.inA[i] = !!d.a && d.a.includes(+i); d.takes[i] = d.inA[i] || (!!d.b && d.b.includes(+i)); }
+  const d = DEFS[k]; d.inA = []; d.inC = []; d.takes = [];
+  for (const i in ITEMS) { d.inA[i] = !!d.a && d.a.includes(+i); d.inC[i] = !!d.c && d.c.includes(+i); d.takes[i] = d.inA[i] || d.inC[i] || (!!d.b && d.b.includes(+i)); }
   d.single = !!d.make && new Set(Object.values(d.make)).size === 1;
 }
 const accepts = (t, item) => DEFS[t].takes[item];
 const makes = m => DEFS[m.t].group === 'mine' ? [m.item] : DEFS[m.t].make ? Object.values(DEFS[m.t].make) : [];
-const wants = (m, item) => { const d = DEFS[m.t]; return d.takes[item] && (d.inA[item] ? m.a < BUF && (!m.a || m.kind === item || d.single) : m.b < BUF); };
-const take = (m, item) => { if (DEFS[m.t].inA[item]) { m.a++; m.kind = item; } else m.b++; };
+const wants = (m, item) => { const d = DEFS[m.t]; return d.takes[item] && (d.inA[item] ? m.a < BUF && (!m.a || m.kind === item || d.single) : d.inC[item] ? m.c < BUF : m.b < BUF); };
+const take = (m, item) => { const d = DEFS[m.t]; if (d.inA[item]) { m.a++; m.kind = item; } else if (d.inC[item]) m.c++; else m.b++; };
+// Which recipe the batch in progress uses, 'b' or 'c'. It is chosen when the batch starts and kept until it is done.
+const choose = (m, d) => m.rec || (d.nb && m.b < d.nb ? (d.nc && m.c >= d.nc ? 'c' : '') : 'b');
 
 function stepMachines(w) {
   const { links } = w.topo, M = w.machines, { s0, s1, mv, from } = w;
@@ -291,8 +294,8 @@ function stepMachines(w) {
       // a new kind of product waits until the last of the old kind is out
       if (m.out >= 2 || (m.out && next !== m.item)) m.st = L.belts.length || L.mach.length || (L.hub && d.make && counts(w, m.item)) ? 'full' : 'noout';
       else if (d.make && m.a < d.na) m.st = 'a';
-      else if (m.t === 'furnace' ? m.fuel <= 0 : d.nb && m.b < d.nb) m.st = 'b';
-      else m.st = 'ok';
+      else if (m.t === 'furnace' ? m.fuel <= 0 : !choose(m, d)) m.st = 'b';
+      else { m.st = 'ok'; m.rec = choose(m, d); }
       if (d.power && m.st === 'ok') demand += d.power;
     }
   }
@@ -307,10 +310,11 @@ function stepMachines(w) {
       const k = d.power ? sat : 1000;
       if (k < 1000) m.st = 'power';
       m.busy += k;
-      m.prog += Math.floor(d.speed * (m.tiles || 1) * k / 1000);
+      m.prog += Math.floor((m.rec === 'c' ? d.speedC : d.speed) * (m.tiles || 1) * k / 1000);
       if (m.prog >= WORK) {
         m.prog -= WORK; m.out += d.yield || 1;
-        if (d.make) { m.item = d.make[m.kind]; m.a -= d.na; if (d.nb) m.b -= d.nb; if (m.t === 'furnace') m.fuel--; }
+        if (d.make) { m.item = d.make[m.kind]; m.a -= d.na; if (m.rec === 'c') m.c -= d.nc; else if (d.nb) m.b -= d.nb; if (m.t === 'furnace') m.fuel--; }
+        m.rec = '';
       }
     }
     if (!m.out) continue;
