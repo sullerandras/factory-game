@@ -123,5 +123,11 @@ if (require.main === module) {
     assert.deepStrictEqual(['42', ' #42 ', 'quick-42', '0', '', 'x', '1234567'].map(parseSeed), [42, 42, 42, null, null, null, null]);
     assert.strictEqual(S.run([], { level: quickGame(1) }).finish, null, 'runs without star times');
   }
+  { // every script of the page is kept for offline play and copied to the site
+    const read = f => require('fs').readFileSync(require('path').join(__dirname, f), 'utf8');
+    const cached = read('sw.js').match(/FILES = \[(.*)\]/)[1], copied = read('.github/workflows/pages.yml').match(/cp (.*) _site/)[1].split(' ');
+    const scripts = [...read('index.html').matchAll(/<script src="(.*?)"/g)].map(m => m[1]); assert(scripts.length);
+    for (const f of scripts) { assert(cached.includes(`'${f}'`), f + ' missing in sw.js'); assert(copied.includes(f), f + ' missing in pages.yml'); }
+  }
   console.log('all checks passed');
 }

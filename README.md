@@ -9,7 +9,7 @@ source, one out to its destination. Standing next to a belt does nothing. Machin
 (or the hub) hand over directly. Belts never cross on their own: that takes a bridge, priced by length.
 Giving a belt tile a second way out is a split and costs extra; merging is free.
 
-Play: open `index.html` in a browser. No build step.
+Play: https://sullerandras.github.io/factory-game/, or open `index.html` in a browser. No build step.
 
 ## Levels and stars
 
@@ -27,12 +27,20 @@ A random map and goal with every building available, open from the start. There 
 the goal. Each game has a number, and the same number always gives the same game, so it can be retried or shared.
 The latest 20 are saved. Changing the generator in `quick.js` changes what every number gives.
 
+## Releases
+
+Every push to `main` runs the tests and publishes the game to GitHub Pages (`.github/workflows/pages.yml`). The version in
+the footer is the `1.0` from `version.js` plus the number of commits; a local copy says `dev`. After the first visit the
+game also works offline, and an "Update game" button appears when there is a new version. A new script has to be added to
+`index.html`, `sw.js` and `pages.yml`; `node test.js` fails if one is missing.
+
 ## Files
 
 - `levels.js`: items, maps, goals and times to beat.
 - `sim.js`: the simulation, with no DOM code. Machine stats and recipes are at the top.
 - `game.js`, `index.html`: interface.
 - `quick.js`: makes the quick games.
+- `version.js`, `update.js`, `sw.js`: version number, update button and offline copy.
 - `solve.js`, `plans.js`, `reference/`: the plan search, its starting points and its results.
 - `node test.js`: rule checks, reference plans and timings for a few hand-written strategies.
 - `node test-ui.js`: drives the interface with pointer events against a stub DOM.
