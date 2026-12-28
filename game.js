@@ -543,8 +543,12 @@ function tooltip(w, p) {
   el.style.display = s ? 'block' : 'none'; if (!s) return;
   if (el._s !== s) { el.innerHTML = s; el._s = s; }
   const r = cv.getBoundingClientRect(), q = $('wrap').getBoundingClientRect();
-  let x = r.left - q.left + hover.px + 18, y = r.top - q.top + hover.py + 16;
-  if (x + el.offsetWidth > q.width) x -= el.offsetWidth + 34; if (y + el.offsetHeight > q.height) y -= el.offsetHeight + 28;
+  const ox = r.left - q.left, oy = r.top - q.top, tw = el.offsetWidth, th = el.offsetHeight;
+  let x = ox + hover.px + 18, y = oy + hover.py + 16;
+  if (p && !S.isLine(p.it) && p.it.t !== 'remove') { // beside the machine being placed, never over it
+    x = ox + (p.it.x + 2) * Z + 8; y = Math.max(0, Math.min(q.height - th, oy + p.it.y * Z));
+    if (x + tw > q.width) x = ox + p.it.x * Z - 8 - tw;
+  } else { if (x + tw > q.width) x -= tw + 34; if (y + th > q.height) y -= th + 28; }
   el.style.left = x + 'px'; el.style.top = y + 'px';
 }
 function pos(e) {
