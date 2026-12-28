@@ -109,6 +109,14 @@ const click = (x, y, btn) => drag(x, y, x, y, btn), types = () => ev("queue.map(
       assert(ev('res.finish') > 0, l); for (const t of [0, 1500, 4000]) { ev(`head = ${t}`); frame(); }
       for (let i = 0; i < ev('stateAt(4000).machines.length'); i++) { ev(`hover = { ...hover, x: world.machines[${i}].x, y: world.machines[${i}].y, c: world.machines[${i}].y * W + world.machines[${i}].x }; tool = 'select'`); frame(); assert(!/undefined/.test(els.tip.innerHTML), els.tip.innerHTML); }
     }
+    { // the tooltip's busy share covers the last minute, checked against replaying from the start
+      const m = 'stateAt(4000).machines.find(m => m.born < 3000 && m.busy > 0 && m.t !== "solar")', qi = ev(m + '.qi');
+      const busyAt = t => ev(`(() => { const w = S.newWorld(level); while (w.tick < ${t}) S.step(w, queue); return w.machines.find(m => m.qi === ${qi}).busy; })()`);
+      const text = () => ev(`busyText(world, world.machines.find(m => m.qi === ${qi}))`);
+      const born = ev(m + '.born');
+      for (const t of [4000, 4037, 3950]) { ev(`stateAt(${t})`); assert.strictEqual(text(), `Busy ${Math.round((busyAt(t) - busyAt(t - 600)) / 6000)}% of the last 60s`); }
+      ev(`stateAt(${born + 50})`); assert.strictEqual(text(), `Busy ${Math.round(busyAt(born + 50) / 500)}% of the 5.0s since it was built`);
+    }
     // quick games: open from the start, done or not done, and kept by number
     btn(5).onclick(); frame(); assert(ev('level.quick')); assert.strictEqual(els.done.textContent, 'Not done'); assert.strictEqual(els.stars.style.display, 'none');
     assert.strictEqual(ev('tools().length'), ev('Object.keys(KEYS).length'), 'every building is available');

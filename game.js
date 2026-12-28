@@ -12,7 +12,7 @@ const fmt = t => { const s = t / TPS, m = Math.floor(s / 60); return m + ':' + (
 
 let level = S.LEVELS[0], saved = {}; // saved: queue and best plan by level id
 let queue = [], cursor = 0;         // new orders are inserted at `cursor`
-let res, world, layout, ghosts;     // run result, state at playhead, layout at cursor, final layout
+let res, world, past, layout, ghosts;     // run result, state at playhead, layout at cursor, final layout
 let head = 0, playing = false, speed = 4, tool = 'miner';
 let best = null, bestRes = null, delta = null, values = [], token = 0;
 let undo = [], redo = [], hover = null, drag = null, sel = -1;
@@ -37,7 +37,7 @@ function refresh(compare) {
   if (res.finish && (!best || res.finish < best.finish)) { best = { finish: res.finish, queue: copy(queue) }; bestRes = res; }
   drawLevels();
   layout = S.layoutAt(queue, cursor, level); ghosts = S.layoutAt(queue, queue.length, level);
-  head = Math.min(head, res.end); world = null;
+  head = Math.min(head, res.end); world = past = null;
   values = []; save(); drawList(); hud(); valuate();
 }
 // What each order is worth. gain: finish if you stopped after it against stopping just before it, so later
@@ -76,11 +76,20 @@ function valueHtml(v) {
     : v.drop ? ` Deleting it now: you finish ${secs(v.drop)} ${v.drop > 0 ? 'later' : 'sooner'}.` : ' Deleting it now changes nothing.';
   return `<span class="${cls}" title="${now}${del}">${text}</span>`;
 }
-function stateAt(t) {
-  t = Math.min(Math.floor(t), res.end);
-  if (!world || world.tick > t || t - world.tick > 100) world = S.clone(res.snaps[Math.min(res.snaps.length - 1, Math.floor(t / 100))]);
-  while (world.tick < t) S.step(world, queue);
-  return world;
+// Moves w to tick t, starting over from a snapshot when that is quicker or t is behind it.
+function replay(w, t) {
+  if (!w || w.tick > t || t - w.tick > 100) w = S.clone(res.snaps[Math.min(res.snaps.length - 1, Math.floor(t / 100))]);
+  while (w.tick < t) S.step(w, queue);
+  return w;
+}
+const stateAt = t => world = replay(world, Math.min(Math.floor(t), res.end));
+// How busy a machine was over the last minute, or since it was built if that is more recent.
+const BUSY_TICKS = 60 * TPS;
+function busyText(w, m) {
+  const age = w.tick - m.born; let busy = m.busy;
+  if (age > BUSY_TICKS) { past = replay(past, w.tick - BUSY_TICKS); busy -= past.machines.find(o => o.qi === m.qi).busy; }
+  const secs = Math.min(age, BUSY_TICKS) / TPS;
+  return `Busy ${Math.round(busy / 10 / (secs * TPS))}% of the ${age < BUSY_TICKS ? `${secs.toFixed(1)}s since it was built` : 'last 60s'}`;
 }
 function insert(it) {
   const r = S.check(layout, it);
@@ -553,9 +562,9 @@ function tooltip(w, p) {
   if (tool === 'belt' && drag && hover.c !== drag.c) s = p ? `${nameAt(layout, drag.c)} → ${nameAt(layout, hover.c)}<br>${s}` : noRoute(drag.c, hover.c);
   if (!s && !drag && o === S.OBELT) s = beltEnds(w, hover.c);
   else if (!s && !drag && o >= S.OM) {
-    const m = w.machines[o - S.OM], age = w.tick - m.born;
+    const m = w.machines[o - S.OM];
     s = `<b>${DEFS[m.t].name}</b><br>${STATUS[m.st] || 'Waiting for ' + waitsFor(m)}`;
-    if (m.t !== 'solar' && age > 0) s += `<br>Busy ${Math.round(m.busy / 10 / age)}% of the time so far`;
+    if (m.t !== 'solar' && w.tick > m.born) s += `<br>${busyText(w, m)}`;
     if (m.t === 'miner' || m.t === 'drill') s += `<br>${m.tiles} of 4 tiles on ${S.ITEMS[m.item].name}`;
   } else if (!s && !drag && o === S.OHUB) s = `<b>Hub</b><br>Takes plates as money${level.goals.some(([i]) => i !== S.PLATE) ? ', plus what the goal asks for' : ''}. ${w.wasted} other items wasted so far.`;
   el.style.display = s ? 'block' : 'none'; if (!s) return;
