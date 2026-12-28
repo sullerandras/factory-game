@@ -59,7 +59,7 @@ const NONE = []; // link lists are replaced, never mutated, so snapshots can sha
 function newWorld(level = LEVELS[0]) {
   const w = {
     level, got: {}, // goal items in the hub, other than plates
-    tick: 0, stock: START, delivered: 0, wasted: 0, qi: 0, lastPlate: 0, lastGoal: 0,
+    tick: 0, stock: START, delivered: 0, wasted: 0, qi: 0, lastPlate: 0, lastGoal: 0, lastBuilt: 0,
     out: new Array(N).fill(NONE),  // cells each belt sends to
     feed: new Array(N).fill(NONE), // machine cells each belt loads from
     belt: new Uint8Array(N), s0: new Uint8Array(N), s1: new Uint8Array(N),
@@ -331,7 +331,9 @@ function stepMachines(w) {
         const c = belts[j - nM];
         if (!s0[c]) { s0[c] = m.item; mv[c] |= 1; from[c] = w.feed[c].find(s => w.topo.occ[s] === OM + i); } else if (!s1[c]) { s1[c] = m.item; mv[c] &= ~2; } else continue;
       }
-      m.out--; m.rr = (j + 1) % n; break;
+      m.out--; m.rr = (j + 1) % n;
+      if (m.st === 'full') m.st = 'ok'; // something just left, so it is not blocked any more
+      break;
     }
   }
 }
@@ -346,7 +348,7 @@ function step(w, queue, log) {
     if (!r.ok) { if (log) log[w.qi] = { blocked: r.why }; w.qi++; continue; }
     if (w.stock < r.cost) break;
     w.stock -= r.cost;
-    apply(w, it, w.qi); w.pend = null;
+    apply(w, it, w.qi); w.pend = null; w.lastBuilt = w.tick;
     if (log) log[w.qi] = { tick: w.tick, cost: r.cost, len: r.len };
     w.qi++;
   }
@@ -374,7 +376,8 @@ function run(queue, opt = {}) {
     if (w.qi >= queue.length && goalMet(w)) { finish = w.tick; break; }
     // Plates count as progress while something still needs them.
     const money = w.qi < queue.length || w.stock < (w.level.goal[PLATE] || 0);
-    if (w.tick - Math.max(w.lastGoal, money ? w.lastPlate : 0) > STALL_TICKS) break;
+    // A new order gets time to show what it does.
+    if (w.tick - Math.max(w.lastGoal, w.lastBuilt, money ? w.lastPlate : 0) > STALL_TICKS) break;
   }
   curve.push(w.delivered); goalCurve.push(progress(w));
   return { finish, log, curve, goalCurve, snaps, end: w.tick, final: w };

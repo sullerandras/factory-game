@@ -46,6 +46,11 @@ const click = (x, y, btn) => drag(x, y, x, y, btn), types = () => ev("queue.map(
     assert.deepStrictEqual(JSON.parse(ev(vals)), all.slice(0, 20));
     ev(`queue = ${saved}; cursor = queue.length; refresh()`); ev('head = 200; playing = true'); frame();
   }
+  { // play at the end goes back to the selected order, else the last one built, not to the start
+    ev('playing = false; sel = 3; head = res.end'); els.play.onclick(); assert.strictEqual(ev('head'), ev('res.log[3].tick + 1'));
+    ev('playing = false; sel = -1; head = res.end'); els.play.onclick(); assert.strictEqual(ev('head'), ev('res.log[queue.length - 1].tick + 1'));
+    ev('playing = false; head = 500'); els.play.onclick(); assert.strictEqual(ev('head'), 500, 'elsewhere it just carries on');
+  }
   for (const t of [0, 1, 300, 600, 5000]) { // list fading matches what stands on the map
     ev(`head=${t}; playing=false`); frame();
     assert.strictEqual(ev("rows.filter(r => !r.classList.on.future).length"), ev('world.qi'), 'faded rows at ' + t);

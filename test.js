@@ -13,6 +13,10 @@ if (require.main === module) {
     while (w.tick < r.end) S.step(w, q);
     assert.strictEqual(w.stock, r.final.stock); assert.strictEqual(w.delivered, r.final.delivered);
   }
+  { // the order that completes the line gets time to work, even long after the start without a single circuit
+    const ref = require('./reference/circuits.json'), level = S.LEVELS.find(l => l.id === 'circuits'), r = S.run((ref.queue || ref).slice(0, 40), { level });
+    assert(r.log[39].tick > 900 && r.finish > r.log[39].tick, 'not given up on the tick it is built');
+  }
   // belts never cross; a bridge does, priced by length; branching from a belt costs extra
   let w = S.newWorld(), b = S.route(w, at(2, 0), at(2, 21)); S.apply(w, b, 0);
   assert.strictEqual(S.route(w, at(0, 10), at(5, 10)), null, 'no silent hop');
@@ -52,6 +56,7 @@ if (require.main === module) {
   go(); assert(!w.belt.some((b, c) => w.s0[c] || w.s1[c]), 'a miner ignores a belt it merely touches');
   assert.strictEqual(w.machines[0].st, 'noout');
   assert.strictEqual(link(8, 6, 8, 7), 1, 'a single half rounds up');
+  S.step(w, []); assert.strictEqual(w.machines[0].st, 'ok', 'not blocked on the tick its first item leaves');
   go(); assert(w.wasted > 5); assert.strictEqual(w.machines[1].a, 0, 'a furnace ignores a belt that merely passes');
   assert.strictEqual(link(12, 9, 12, 8), 1 + 5, 'feeding from a passing belt is a split'); go(); assert.strictEqual(w.machines[1].a, 4, 'a drawn link feeds it');
   assert.strictEqual(S.route(w, at(12, 9), at(12, 8)), null, 'no duplicate links');

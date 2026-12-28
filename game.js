@@ -639,7 +639,13 @@ tl.onpointerup = tl.onpointercancel = () => { seeking = false; };
 tl.onpointermove = e => { if (e.buttons) seek(e); };
 
 // ---------- controls ----------
-const togglePlay = () => { playing = !playing; if (playing && head >= res.end) head = 0; };
+// Playing on from the end replays from the selected order, or else the last one built. Drag the timeline for the rest.
+function replayFrom() {
+  const built = i => res.log[i] && res.log[i].tick != null; let i = sel;
+  if (!built(i)) for (i = queue.length - 1; i >= 0 && !built(i);) i--;
+  return i >= 0 && res.log[i].tick + 1 < res.end ? res.log[i].tick + 1 : 0;
+}
+const togglePlay = () => { playing = !playing; if (playing && head >= res.end) head = replayFrom(); };
 $('play').onclick = togglePlay;
 $('speed').onclick = () => { speed = { 1: 4, 4: 16, 16: 64, 64: 1 }[speed]; $('speed').textContent = speed + 'x'; };
 $('undo').onclick = () => swap(undo, redo); $('redo').onclick = () => swap(redo, undo);
