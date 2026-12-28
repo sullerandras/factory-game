@@ -35,12 +35,15 @@ const DEFS = {
 };
 const UPGRADE = { drill: 'miner', arc: 'furnace' };
 
-for (const l of LEVELS) {
+// Works out a level's goal list and ground from its data.
+function prepare(l) {
   l.goals = Object.entries(l.goal).map(([i, n]) => [+i, n]);
   l.ground = new Uint8Array(N);
   for (const [x, y, rows, type] of l.patches)
     rows.forEach((r, j) => [...r].forEach((ch, i) => { if (ch === '#') l.ground[(y + j) * W + x + i] = type; }));
+  return l;
 }
+LEVELS.forEach(prepare);
 
 const inHub = (x, y) => x >= HUB.x && x < HUB.x + HUB.s && y >= HUB.y && y < HUB.y + HUB.s;
 const DX = [1, 0, -1, 0], DY = [0, 1, 0, -1];
@@ -360,7 +363,7 @@ function progress(w) {
 }
 
 function run(queue, opt = {}) {
-  const w = newWorld(opt.level), log = [], curve = [], goalCurve = [], snaps = [], max = opt.maxTicks || Math.max(MAX_TICKS, w.level.medals[2].ticks * 1.2);
+  const w = newWorld(opt.level), log = [], curve = [], goalCurve = [], snaps = [], max = opt.maxTicks || Math.max(MAX_TICKS, w.level.medals ? w.level.medals[2].ticks * 1.2 : 0);
   let finish = null;
   while (w.tick < max) {
     if (opt.record) {
@@ -430,6 +433,6 @@ function route(w, from, to, avoid) {
   return { t: 'belt', from: machine ? src[first] : -1, path: path.reverse(), end: best.end };
 }
 
-root.Sim = { W, H, N, TPS, START, ...L, have, goalMet, counts, accepts, HUB, DEFS, EMPTY, OHUB, OBELT, OM, newWorld, clone, step, run, check, apply, layoutAt, route, oreUnder, quad, nb, side, isJump, isLine, pipesOf, MAX_BRIDGE, SPLIT_COST };
+root.Sim = { W, H, N, TPS, START, ...L, have, goalMet, counts, accepts, HUB, DEFS, EMPTY, OHUB, OBELT, OM, prepare, newWorld, clone, step, run, check, apply, layoutAt, route, oreUnder, quad, nb, side, isJump, isLine, pipesOf, MAX_BRIDGE, SPLIT_COST };
 if (typeof module !== 'undefined') module.exports = root.Sim;
 })(typeof window !== 'undefined' ? window : globalThis);

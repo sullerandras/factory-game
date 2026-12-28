@@ -101,5 +101,22 @@ if (require.main === module) {
     assert.deepStrictEqual([level.par, level.medals[1].ticks, level.medals[2].ticks, level.medals[2].ticks + 1, null].map(t => S.stars(level, t)), [3, 2, 1, 0, 0]);
     console.log(level.id.padEnd(9), 'best known', (r.finish / 10).toFixed(1) + 's |', level.medals.map(m => `${m.name} ${m.ticks / 10}s`).join(', '));
   }
+  { // quick games: the number decides everything, and the ground has what the goal needs
+    const { quickGame, parseSeed } = require('./quick.js'), full = l => (x, y) => { const u = S.oreUnder(l, x, y); return u.tiles === 4 ? u.item : 0; };
+    for (let s = 1; s <= 2000; s++) {
+      const l = quickGame(s), n = {}, at4 = full(l);
+      for (const [x, y, rows, type] of l.patches) {
+        assert(rows.some((r, j) => [...r].some((_, i) => i + 1 < r.length && j + 1 < rows.length && at4(x + i, y + j) === type)), `game ${s}: a patch without a full spot`);
+        n[type] = (n[type] || 0) + 1;
+      }
+      assert(n[S.ORE] === 2 && n[S.COAL] >= (l.goal[S.STEEL] ? 2 : 1), `game ${s}`);
+      assert.strictEqual(n[S.COPPER] || 0, l.goal[S.CPLATE] || l.goal[S.CIRCUIT] ? 2 : 0, `game ${s}`);
+      assert(l.goals.length >= 1 && l.goals.length <= 3 && l.goals.every(([, k]) => k >= 50 && k % 50 === 0), `game ${s}`);
+      for (let y = S.HUB.y; y < S.HUB.y + 3; y++) for (let x = S.HUB.x; x < S.HUB.x + 3; x++) assert(!l.ground[at(x, y)]);
+    }
+    assert.deepStrictEqual(quickGame(77), quickGame(77)); assert.notDeepStrictEqual(quickGame(77).patches, quickGame(78).patches);
+    assert.deepStrictEqual(['42', ' #42 ', 'quick-42', '0', '', 'x', '1234567'].map(parseSeed), [42, 42, 42, null, null, null, null]);
+    assert.strictEqual(S.run([], { level: quickGame(1) }).finish, null, 'runs without star times');
+  }
   console.log('all checks passed');
 }

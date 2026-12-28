@@ -1,5 +1,5 @@
 'use strict';
-const S = window.Sim, { W, H, TPS, DEFS } = S;
+const S = window.Sim, Q = window.Quick, { W, H, TPS, DEFS } = S;
 const $ = id => document.getElementById(id);
 const COL = { belt: '#6d797c', bridge: '#d9c27a', miner: '#c98a4b', drill: '#e8a63c', furnace: '#b8574a', arc: '#d970a8', gen: '#7f8fd6', solar: '#4aa3c7', crusher: '#8f8a80', wire: '#c9a24f', asm: '#5a9e8c', mill: '#8895a0', blast: '#a5503c', remove: '#ef7d6b' };
 const ITEM = { [S.ORE]: '#5fb0d9', [S.PLATE]: '#f2f4f3', [S.COAL]: '#0b0d0e', [S.COPPER]: '#e08a4c', [S.CPLATE]: '#f3a56b', [S.IDUST]: '#a9d6ec', [S.CDUST]: '#f0c09a', [S.WIRE]: '#ffcf5c', [S.CIRCUIT]: '#63d07c', [S.STEEL]: '#93a4c4' };
@@ -110,6 +110,18 @@ function drawLevels() {
     b.title = isOpen(i) ? l.hint : `Earn a star on ${S.LEVELS[i - 1].name} to open this level.`;
     b.onclick = () => { if (l !== level) { save(); openLevel(l); } }; $('levels').append(b);
   });
+  const b = document.createElement('button'); b.textContent = 'Quick game'; b.className = level.quick ? 'on' : '';
+  b.title = 'A random map and goal, with every building available.';
+  b.onclick = () => { if (!level.quick) openQuick(Q.parseSeed(quickIds().pop() || '') || Q.randomSeed()); }; $('levels').append(b);
+}
+// Quick games are saved like levels, the last opened one at the end. Only the latest few are kept.
+const KEEP = 20, quickIds = () => Object.keys(saved).filter(id => id.startsWith('quick-'));
+function openQuick(seed) {
+  save();
+  const l = Q.quickGame(seed), d = saved[l.id] || {};
+  delete saved[l.id]; saved[l.id] = d;
+  for (const id of quickIds().slice(0, -KEEP)) delete saved[id];
+  openLevel(l);
 }
 function openLevel(l) {
   level = l; const d = saved[l.id] || {};
@@ -119,6 +131,8 @@ function openLevel(l) {
   undo = []; redo = []; cursor = queue.length; sel = -1; head = 0; playing = false; drag = null; tool = 'miner'; routeKey = '';
   $('example').style.display = level === S.LEVELS[0] ? '' : 'none';
   $('hint').textContent = level.hint;
+  $('quick').style.display = $('status').style.display = level.quick ? '' : 'none'; $('stars').style.display = level.quick ? 'none' : '';
+  $('seed').value = level.quick ? level.seed : '';
   drawTools(); refresh(false); resize(); // the toolbar may take more or fewer lines
 }
 let msg = '', msgT = 0;
@@ -170,7 +184,7 @@ function drawList() {
     const d = document.createElement('div'); d.className = 'ins'; el.append(d);
     if (k < queue.length || !queue.length) {
       const l = document.createElement('div'); l.className = 'insl';
-      l.textContent = queue.length ? 'New orders go here' : 'Place a miner on ore to begin, or load the example.'; el.append(l);
+      l.textContent = queue.length ? 'New orders go here' : 'Place a miner on ore to begin' + (level === S.LEVELS[0] ? ', or load the example.' : '.'); el.append(l);
       if (queue.length) { const b = document.createElement('button'); b.textContent = 'Back to end'; b.onclick = () => { cursor = queue.length; layout = S.layoutAt(queue, cursor, level); drawList(); }; l.append(' ', b); }
     }
   };
@@ -216,6 +230,10 @@ function hud() {
   $('delta').textContent = delta ? (delta > 0 ? '+' : '−') + Math.abs(delta / TPS).toFixed(1) + 's' : '';
   $('delta').className = delta < 0 ? 'good' : 'bad';
   $('best').textContent = best ? fmt(best.finish) : 'None yet';
+  if (level.quick) {
+    $('done').textContent = best ? 'Done' : 'Not done'; $('done').className = best ? 'good' : '';
+    $('next').style.display = 'none'; $('par').textContent = ''; return;
+  }
   const got = best ? S.stars(level, best.finish) : 0, i = S.LEVELS.indexOf(level), next = S.LEVELS[i + 1];
   $('medals').innerHTML = level.medals.map((m, k) => `<span class="${got >= 3 - k ? 'won' : ''}" title="Finish within ${fmt(m.ticks)}">${'★'.repeat(3 - k)} ${fmt(m.ticks).slice(0, -2)}</span>`).join('');
   $('next').style.display = got && next ? '' : 'none';
@@ -628,6 +646,12 @@ $('undo').onclick = () => swap(undo, redo); $('redo').onclick = () => swap(redo,
 const load = q => edit(() => { queue = copy(q); cursor = queue.length; sel = -1; });
 $('loadbest').onclick = () => best ? load(best.queue) : flash('Finish a run first.');
 $('next').onclick = () => { save(); openLevel(S.LEVELS[S.LEVELS.indexOf(level) + 1]); };
+$('newgame').onclick = () => openQuick(Q.randomSeed());
+$('quick').onsubmit = e => {
+  e.preventDefault(); const n = Q.parseSeed($('seed').value);
+  if (!n) return flash('A game number is between 1 and 999999.');
+  $('seed').blur(); if (n !== level.seed) openQuick(n); else $('seed').value = n;
+};
 $('clear').onclick = () => { load([]); head = 0; };
 // Pivot: keep what stands at the playhead, drop the rest, carry on from there.
 $('cut').onclick = () => {
@@ -636,6 +660,7 @@ $('cut').onclick = () => {
 };
 $('example').onclick = () => { load(EXAMPLE); head = 0; playing = true; };
 window.onkeydown = e => {
+  if (e.target === $('seed')) return; // typing a game number
   const mod = e.ctrlKey || e.metaKey;
   if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? swap(redo, undo) : swap(undo, redo); return; }
   if (mod || e.altKey) return;
@@ -656,7 +681,7 @@ function frame(t) {
 let first = level;
 try {
   const d = JSON.parse(localStorage.getItem(KEY)), old = JSON.parse(localStorage.getItem(OLD_KEY));
-  if (d) { saved = d.levels || {}; first = S.LEVELS.find(l => l.id === d.level) || first; }
+  if (d) { saved = d.levels || {}; const n = /^quick-/.test(d.level) && Q.parseSeed(d.level); first = n ? Q.quickGame(n) : S.LEVELS.find(l => l.id === d.level) || first; }
   else if (old) saved.iron = old; // from before there were levels
 } catch (e) { /* start fresh */ }
 openLevel(first); requestAnimationFrame(frame);

@@ -12,7 +12,7 @@ const boot = () => {
     localStorage: { getItem: k => store[k] || null, setItem: (k, v) => { store[k] = v; } },
     document: { getElementById: id => els[id] || (els[id] = mk(id)), createElement: () => mk('new'), activeElement: null } };
   c.window = c; vm.createContext(c);
-  for (const f of ['levels.js', 'sim.js', 'game.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, f), 'utf8'), c, { filename: f });
+  for (const f of ['levels.js', 'sim.js', 'quick.js', 'game.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, f), 'utf8'), c, { filename: f });
   return c;
 };
 let c = boot();
@@ -104,6 +104,20 @@ const click = (x, y, btn) => drag(x, y, x, y, btn), types = () => ev("queue.map(
       assert(ev('res.finish') > 0, l); for (const t of [0, 1500, 4000]) { ev(`head = ${t}`); frame(); }
       for (let i = 0; i < ev('stateAt(4000).machines.length'); i++) { ev(`hover = { ...hover, x: world.machines[${i}].x, y: world.machines[${i}].y, c: world.machines[${i}].y * W + world.machines[${i}].x }; tool = 'select'`); frame(); assert(!/undefined/.test(els.tip.innerHTML), els.tip.innerHTML); }
     }
+    // quick games: open from the start, done or not done, and kept by number
+    btn(5).onclick(); frame(); assert(ev('level.quick')); assert.strictEqual(els.done.textContent, 'Not done'); assert.strictEqual(els.stars.style.display, 'none');
+    assert.strictEqual(ev('tools().length'), ev('Object.keys(KEYS).length'), 'every building is available');
+    const open = v => { els.seed.value = v; els.quick.onsubmit({ preventDefault() {} }); frame(); };
+    open('abc'); assert(/between 1/.test(ev('msg')));
+    open('42'); assert.strictEqual(ev('level.id'), 'quick-42'); assert.strictEqual(ev('queue.length'), 0);
+    ev("queue = [{ t: 'solar', x: 0, y: 0 }]; cursor = 1; refresh()"); assert.strictEqual(els.done.textContent, 'Not done');
+    ev("best = { finish: 5000, queue: [] }; hud()"); assert.strictEqual(els.done.textContent, 'Done'); assert.strictEqual(els.next.style.display, 'none');
+    ev('best = null; hud()'); const t0 = ev('tool'); c.onkeydown({ key: '9', target: els.seed }); assert.strictEqual(ev('tool'), t0, 'typing a number picks no tool');
+    els.newgame.onclick(); frame(); assert(ev('level.quick')); open('#42'); assert.strictEqual(ev('queue.length'), 1, 'kept');
+    btn(0).onclick(); frame(); assert.strictEqual(els.quick.style.display, 'none'); assert.strictEqual(els.stars.style.display, '');
+    btn(5).onclick(); assert.strictEqual(ev('level.id'), 'quick-42', 'back to the last one');
+    ev('token++'); c = boot(); frame(); assert.strictEqual(ev('level.id + queue.length'), 'quick-421', 'reopened after a reload');
+    ev('for (let i = 100; i < 130; i++) openQuick(i)'); assert.strictEqual(ev('quickIds().length'), 20); assert.strictEqual(ev('quickIds().pop()'), 'quick-129'); assert(ev('!!saved.iron'), 'levels are never dropped');
     ev('token++'); for (const k in store) delete store[k]; store['build-order-v2'] = JSON.stringify({ queue: [{ t: 'miner', x: 8, y: 6 }], best: null });
     c = boot(); frame(); assert.strictEqual(ev('level.id + queue.length'), 'iron1', 'old save carried over');
   }
