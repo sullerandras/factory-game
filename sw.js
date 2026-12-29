@@ -1,7 +1,7 @@
 // Service worker: keeps one complete copy of the game per version, so it plays offline and never mixes old and new files.
 importScripts('version.js');
 const PREFIX = 'build-order-', CACHE = PREFIX + self.VERSION; // other projects share this origin, so only touch our own caches
-const FILES = ['./', 'version.js', 'levels.js', 'sim.js', 'quick.js', 'game.js', 'update.js'];
+const FILES = ['./', 'version.js', 'levels.js', 'sim.js', 'quick.js', 'game.js', 'update.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
 // "reload" skips the browser's HTTP cache, which could still hold files of the previous version
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' }))))));

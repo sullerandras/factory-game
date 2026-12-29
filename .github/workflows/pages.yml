@@ -28,7 +28,7 @@ jobs:
       - name: Collect the site and set its version
         run: |
           mkdir _site
-          cp index.html version.js levels.js sim.js quick.js game.js update.js sw.js _site/
+          cp index.html version.js levels.js sim.js quick.js game.js update.js sw.js manifest.webmanifest icon-192.png icon-512.png _site/
           sed -i "s/\.dev'/.$(git rev-list --count HEAD)'/" _site/version.js
           grep -E "'[0-9]+\.[0-9]+\.[0-9]+'" _site/version.js
       - uses: actions/configure-pages@v6

@@ -27,6 +27,13 @@ A random map and goal with every building available, open from the start. There 
 the goal. Each game has a number, and the same number always gives the same game, so it can be retried or shared.
 The latest 20 are saved. Changing the generator in `quick.js` changes what every number gives.
 
+## Phones
+
+Touch builds when the finger is lifted: hold and slide to see the preview, slide off the map to cancel. Pinch to zoom, two
+fingers to pan. With Select, dragging the ground also pans, and a selected order gets a delete button. The Orders button
+opens the build order, where rows are dragged by their grip. Added to the home screen, the game runs full screen.
+The phone layout is the media queries at the end of the styles in `index.html`; the touch code is above `touchDown` in `game.js`.
+
 ## Releases
 
 Every push to `main` runs the tests and publishes the game to GitHub Pages (`.github/workflows/pages.yml`). The version in
@@ -40,6 +47,7 @@ game also works offline, and an "Update game" button appears when there is a new
 - `sim.js`: the simulation, with no DOM code. Machine stats and recipes are at the top.
 - `game.js`, `index.html`: interface.
 - `quick.js`: makes the quick games.
+- `manifest.webmanifest`, `icon-*.png`: for adding the game to a home screen.
 - `version.js`, `update.js`, `sw.js`: version number, update button and offline copy.
 - `solve.js`, `plans.js`, `reference/`: the plan search, its starting points and its results.
 - `node test.js`: rule checks, reference plans and timings for a few hand-written strategies.

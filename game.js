@@ -16,6 +16,8 @@ let res, world, past, layout, ghosts;     // run result, state at playhead, layo
 let head = 0, playing = false, speed = 4, tool = 'miner';
 let best = null, bestRes = null, delta = null, values = [], token = 0;
 let undo = [], redo = [], hover = null, drag = null, sel = -1;
+const coarse = !!window.matchMedia && matchMedia('(pointer: coarse)').matches; // mainly used by touch
+let touch = coarse, finger = null; // last pointer on the map was a finger; the finger acting on it now
 
 // ---------- state ----------
 const copy = q => JSON.parse(JSON.stringify(q));
@@ -134,6 +136,7 @@ function openQuick(seed) {
 }
 function openLevel(l) {
   level = l; const d = saved[l.id] || {};
+  zoom = 1; showOrders(false);
   queue = copy(d.queue || []); best = d.best || null; bestRes = null;
   // Replay the best plan: the rules may have changed since it was saved.
   if (best) { bestRes = S.run(best.queue, { level, record: true }); if (bestRes.finish) best.finish = bestRes.finish; else best = bestRes = null; }
@@ -143,29 +146,33 @@ function openLevel(l) {
   $('quick').style.display = $('status').style.display = level.quick ? '' : 'none'; $('stars').style.display = level.quick ? 'none' : '';
   $('seed').value = level.quick ? level.seed : '';
   drawTools(); refresh(false); resize(); // the toolbar may take more or fewer lines
+  const on = $('levels').querySelector('.on'); if (on) on.scrollIntoView({ block: 'nearest', inline: 'center' });
 }
 let msg = '', msgT = 0;
 function flash(s) { msg = s; msgT = performance.now(); info(); setTimeout(info, 3100); }
 
 // ---------- panels ----------
 function info() {
-  const el = $('info');
+  const el = $('info'); fingerText = '';
   if (msg && performance.now() - msgT < 3000) { el.textContent = msg; el.className = 'bad'; return; }
   el.className = '';
-  el.textContent = tool === 'select' ? 'Click a building to find its order. Drag a machine to move it. Right-click with any tool deletes an order.'
+  el.textContent = tool === 'select' ? touch ? 'Tap a building to see it and find its order. Drag a machine to move it. Pinch to zoom, drag the ground to pan.' : 'Click a building to find its order. Drag a machine to move it. Right-click with any tool deletes an order.'
     : `${DEFS[tool].cost ? DEFS[tool].cost + (tool === 'belt' ? ' plate' : ' plates') + (tool === 'bridge' ? ' per tile of length. ' : tool === 'belt' ? ` from one tile to the next, +${S.SPLIT_COST} to split an existing belt. ` : '. ') : ''}${DEFS[tool].desc}`;
 }
 function drawTools() {
-  $('tools').innerHTML = '';
+  const left = $('tools').scrollLeft, top = $('tools').scrollTop; $('tools').innerHTML = '';
   tools().forEach(t => {
     const b = document.createElement('button');
     b.innerHTML = icon(t) + (t === 'select' ? 'Select' : DEFS[t].name) + (t !== 'select' && DEFS[t].cost ? `<i>${DEFS[t].cost}</i>` : '');
     b.title = 'Key ' + KEYS[t].toUpperCase(); b.className = tool === t ? 'on' : '';
     b.onclick = () => setTool(t); $('tools').append(b);
   });
+  $('tools').scrollLeft = left; $('tools').scrollTop = top;
   info();
 }
-function setTool(t) { tool = t; drag = null; drawTools(); }
+function setTool(t) { tool = t; drag = null; if (touch) hover = null; showOrders(false); drawTools(); }
+// On a phone the build order is a panel over the map.
+function showOrders(on) { $('orders').className = on ? 'on' : ''; document.body.classList.toggle('sheet', on); }
 function setCursor(k, i) {
   cursor = k; sel = i; layout = S.layoutAt(queue, cursor, level);
   const l = res.log[i]; if (l && l.tick != null) head = Math.min(l.tick + 1, res.end);
@@ -183,10 +190,12 @@ function syncList(tick) {
   $('cut').disabled = !later;
   $('cut').textContent = later ? `Clear ${later} later order${later > 1 ? 's' : ''}` : 'No later orders to clear';
   rows.forEach((r, i) => r.classList.toggle('future', !isBuilt(i, tick)));
-  if (follow && rows.length) rows[Math.max(0, n - 1)].scrollIntoView({ block: 'nearest' });
+  if (follow && rows.length && !grip) rows[Math.max(0, n - 1)].scrollIntoView({ block: 'nearest' });
 }
 let dragRow = -1, hot = -1; // hot: order whose row is under the pointer, highlighted on the map
 function drawList() {
+  $('orders').textContent = 'Orders ' + queue.length;
+  if (grip) { grip.stale = true; return; } // redrawn when the row is let go
   const el = $('list'), top = el.scrollTop; el.innerHTML = ''; rows = []; builtShown = hot = -1;
   const mark = k => {
     if (k !== cursor) return;
@@ -200,12 +209,12 @@ function drawList() {
   mark(0);
   queue.forEach((it, i) => {
     const l = res.log[i], r = document.createElement('div');
-    r.className = 'row' + (!l || l.blocked ? ' err' : ''); r.draggable = true; r.tabIndex = 0;
+    r.className = 'row' + (!l || l.blocked ? ' err' : ''); r.draggable = !coarse; r.tabIndex = 0;
     if (i === sel) r.style.background = '#3a454a';
     const val = l && l.blocked ? '' : valueHtml(values[i]);
-    r.innerHTML = `<span class="n">${i + 1}</span>${icon(it.t)}<span class="name">${DEFS[it.t].name}${l && l.len ? ' ×' + l.len : ''}</span><span class="t">${!l ? 'never' : l.blocked ? 'blocked' : fmt(l.tick)}</span><span class="v">${val}</span><button title="Delete order">×</button>`;
+    r.innerHTML = `<span class="grip">⠿</span><span class="n">${i + 1}</span>${icon(it.t)}<span class="name">${DEFS[it.t].name}${l && l.len ? ' ×' + l.len : ''}</span><span class="t">${!l ? 'never' : l.blocked ? 'blocked' : fmt(l.tick)}</span><span class="v">${val}</span><button title="Delete order">×</button>`;
     if (!l) r.title = whyNever(i); else if (l.blocked) r.title = l.blocked;
-    r.onclick = () => setCursor(i + 1, i);
+    r.onclick = () => { setCursor(i + 1, i); if (coarse && r.title) flash(r.title); };
     r.onkeydown = e => {
       if (e.key === 'Enter') setCursor(i + 1, i);
       if (e.key === 'Delete' || e.key === 'Backspace') removeOrder(i);
@@ -225,6 +234,30 @@ function drawList() {
   });
   el.scrollTop = top;
 }
+// Dragging a row by its grip, for touch: the browser's own drag and drop barely works there.
+let grip = null; // from, to: the row it goes in front of, y: finger
+$('list').onpointerdown = e => {
+  if (!e.target.closest || !e.target.closest('.grip')) return;
+  e.preventDefault(); const from = rows.indexOf(e.target.closest('.row')); grip = { id: e.pointerId, from, to: from, y: e.clientY };
+  rows[from].classList.add('held'); $('list').setPointerCapture(e.pointerId); gripFrame();
+};
+$('list').onpointermove = e => { if (grip && e.pointerId === grip.id) grip.y = e.clientY; };
+function gripFrame() {
+  if (!grip) return;
+  const el = $('list'), b = el.getBoundingClientRect(), edge = 36;
+  if (grip.y < b.top + edge) el.scrollTop -= 4; else if (grip.y > b.bottom - edge) el.scrollTop += 4;
+  const k = rows.findIndex(r => { const q = r.getBoundingClientRect(); return grip.y < q.top + q.height / 2; });
+  grip.to = k < 0 ? rows.length : k;
+  rows.forEach((r, i) => { r.classList.toggle('over', i === grip.to); r.classList.toggle('overend', i === rows.length - 1 && grip.to === rows.length); });
+  requestAnimationFrame(gripFrame);
+}
+const letGo = move => e => {
+  if (!grip || e.pointerId !== grip.id) return;
+  const { from, to, stale } = grip; grip = null;
+  rows.forEach(r => r.classList.remove('over', 'overend', 'held'));
+  if (move && to !== from && to !== from + 1) reorder(from, to); else if (stale) drawList();
+};
+$('list').onpointerup = letGo(true); $('list').onpointercancel = letGo(false);
 $('list').ondragover = e => e.preventDefault();
 $('list').ondrop = () => reorder(dragRow, queue.length);
 function reorder(a, b) {
@@ -253,11 +286,24 @@ function hud() {
 
 // ---------- map ----------
 const cv = $('map'); let g = cv.getContext('2d'), Z = 24; // g: what the drawing functions draw on
+// The canvas is a window of cw by ch onto the map, which is Z pixels a tile. vx, vy: its corner on the map.
+let zoom = 1, vx = 0, vy = 0, cw = 0, ch = 0, dpr = 1;
+const MAX_TILE = 44, clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+// Zooms and puts map point mx, my (in tiles) at sx, sy on the screen, as far as the map's edges allow.
+function setView(k, mx, my, sx, sy) {
+  const q = $('wrap').getBoundingClientRect(), snap = v => Math.floor(v * dpr) / dpr;
+  dpr = window.devicePixelRatio || 1;
+  const fit = Math.max(4, snap(Math.min(q.width / W, q.height / H)));
+  zoom = clamp(k, 1, Math.max(1, MAX_TILE / fit)); Z = snap(fit * zoom);
+  cw = snap(Math.min(q.width, W * Z)); ch = snap(Math.min(q.height, H * Z));
+  const w = Math.round(cw * dpr), h = Math.round(ch * dpr);
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; cv.style.width = cw + 'px'; cv.style.height = ch + 'px'; }
+  vx = snap(clamp(mx * Z - (sx - q.left - (q.width - cw) / 2), 0, W * Z - cw));
+  vy = snap(clamp(my * Z - (sy - q.top - (q.height - ch) / 2), 0, H * Z - ch));
+}
 function resize() {
-  const r = $('wrap').getBoundingClientRect(), dpr = devicePixelRatio || 1;
-  Z = Math.max(8, Math.floor(Math.min(r.width / W, r.height / H)));
-  cv.width = W * Z * dpr; cv.height = H * Z * dpr; cv.style.width = W * Z + 'px'; cv.style.height = H * Z + 'px';
-  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const q = $('wrap').getBoundingClientRect(); // the middle stays in the middle
+  setView(zoom, (vx + cw / 2) / Z, (vy + ch / 2) / Z, q.left + q.width / 2, q.top + q.height / 2);
   const t = $('tl'); t.width = t.clientWidth * dpr; t.height = t.clientHeight * dpr; t.getContext('2d').setTransform(dpr, 0, 0, dpr, 0, 0);
 }
 const DX = [1, 0, -1, 0], DY = [0, 1, 0, -1];
@@ -441,6 +487,7 @@ function drawOrder(it, ok) {
 let goalShown = '';
 function draw() {
   const w = stateAt(head), occ = w.topo.occ;
+  g.setTransform(dpr, 0, 0, dpr, -vx * dpr, -vy * dpr);
   g.fillStyle = '#23292b'; g.fillRect(0, 0, W * Z, H * Z);
   for (let c = 0; c < W * H; c++) {
     const x = c % W, y = c / W | 0;
@@ -492,6 +539,9 @@ function draw() {
     const at = tool === 'bridge' && p ? p.it.path[1] : hover.c;
     if (!drag || at !== drag.c) outline(at, layout, drag ? (p && p.ok ? '#f0b84a' : '#ef7d6b') : '#7ccf8a');
   }
+  if (finger && hover && Z < 30 && (tool !== 'select' || drag)) loupe();
+  $('del').style.display = touch && tool === 'select' && queue[sel] ? '' : 'none';
+  if (queue[sel]) $('del').textContent = `Delete order ${sel + 1}: ${DEFS[queue[sel].t].name}`;
   tooltip(w, p); syncList(w.tick);
   $('stock').textContent = w.stock.toLocaleString();
   const goal = level.goals.map(([it, n]) => { const h = S.have(w, it); return `<span class="${h >= n ? 'good' : ''}">${h.toLocaleString()} / ${n.toLocaleString()} ${S.ITEMS[it].name}</span>`; }).join(', ');
@@ -500,6 +550,15 @@ function draw() {
   $('rate').textContent = ((w.delivered - a) / Math.max(1, Math.min(10, w.tick / 10))).toFixed(1) + '/s';
   $('power').textContent = w.demand + ' / ' + w.supply; $('power').className = w.demand > w.supply ? 'bad' : '';
   $('clock').textContent = fmt(w.tick); $('play').textContent = playing ? 'Pause' : 'Play';
+}
+// What is under the finger, twice as large and above it, or beside it near the top.
+function loupe() {
+  const R = 46, x = hover.px - vx, y = hover.py - vy, up = y - 90 >= R;
+  const lx = up ? clamp(x, R + 2, cw - R - 2) : x + (x < cw / 2 ? 100 : -100), ly = up ? y - 90 : clamp(y, R + 2, ch - R - 2);
+  g.save(); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.beginPath(); g.arc(lx, ly, R, 0, 7); g.save(); g.clip(); g.fillStyle = '#15191b'; g.fillRect(lx - R, ly - R, 2 * R, 2 * R);
+  g.drawImage(cv, (x - R / 2) * dpr, (y - R / 2) * dpr, R * dpr, R * dpr, lx - R, ly - R, 2 * R, 2 * R); g.restore();
+  g.strokeStyle = '#e4e8e6'; g.lineWidth = 2; g.stroke(); g.restore();
 }
 // Later orders' cells: routing steers around them.
 function avoidMask() { return ghosts.topo.occ.map((o, c) => o !== S.EMPTY && layout.topo.occ[c] === S.EMPTY ? 1 : 0); }
@@ -525,7 +584,9 @@ function preview() {
     const a = drag || hover, it = { t: 'remove', x: Math.min(a.x, hover.x), y: Math.min(a.y, hover.y), x1: Math.max(a.x, hover.x), y1: Math.max(a.y, hover.y) };
     return { it, ...S.check(layout, it) };
   }
-  const it = { t: tool, x: Math.max(0, Math.min(W - 2, hover.x)), y: Math.max(0, Math.min(H - 2, hover.y)) };
+  // a mouse points at the top left tile, a finger at the middle
+  const x = finger ? Math.round(hover.px / Z) - 1 : hover.x, y = finger ? Math.round(hover.py / Z) - 1 : hover.y;
+  const it = { t: tool, x: clamp(x, 0, W - 2), y: clamp(y, 0, H - 2) };
   return { it, ...S.check(layout, it) };
 }
 const nameAt = (w, c) => { const o = w.topo.occ[c]; return o === S.EMPTY ? 'open ground' : o === S.OBELT ? 'belt' : o === S.OHUB ? 'hub' : DEFS[w.machines[o - S.OM].t].name.toLowerCase(); };
@@ -550,11 +611,17 @@ function waitsFor(m) {
   const d = DEFS[m.t]; if (m.st === 'b') return d.c ? `${d.nb} ${S.ITEMS[d.b[0]].name} or ${d.nc} ${S.ITEMS[d.c[0]].name}` : d.b.map(i => S.ITEMS[i].name).join(' or ');
   return d.a.includes(S.ORE) && d.a.includes(S.COPPER) ? 'ore' : d.a.map(i => S.ITEMS[i].name).join(' or ');
 }
+// While a finger is down its hand would cover the tooltip, so the text goes to the line above the map.
+let fingerText = '';
+function fingerInfo(s) {
+  if (!s || s === fingerText || tool === 'select') return;
+  fingerText = s; $('info').className = ''; $('info').innerHTML = s.replace(/<br>/g, '. ');
+}
 function tooltip(w, p) {
-  const el = $('tip'); if (!hover) { el.style.display = 'none'; return; }
+  const el = $('tip'); if (!hover) { el.style.display = 'none'; if (finger) fingerInfo('Let go here to cancel.'); return; }
   const o = w.topo.occ[hover.c]; let s = '';
   if (p && !(drag && drag.kind === 'move')) {
-    if (S.isLine(p.it) ? drag : p.it.t === 'remove' ? p.ok : o === S.EMPTY || p.upgrade) {
+    if (S.isLine(p.it) ? drag : p.it.t === 'remove' ? p.ok : finger || o === S.EMPTY || p.upgrade) {
       s = p.ok ? (p.cost < 0 ? `Refund ${-p.cost}` : `${p.cost} plate${p.cost === 1 ? '' : 's'}${p.split ? `, ${p.split} of it for splitting the belt` : ''}`) : p.why;
       if (DEFS[p.it.t].group === 'mine' && p.ok) { const u = S.oreUnder(level, p.it.x, p.it.y); s += `<br>${u.tiles} of 4 tiles on ${S.ITEMS[u.item].name}`; }
     }
@@ -567,19 +634,21 @@ function tooltip(w, p) {
     if (m.t !== 'solar' && w.tick > m.born) s += `<br>${busyText(w, m)}`;
     if (m.t === 'miner' || m.t === 'drill') s += `<br>${m.tiles} of 4 tiles on ${S.ITEMS[m.item].name}`;
   } else if (!s && !drag && o === S.OHUB) s = `<b>Hub</b><br>Takes plates as money${level.goals.some(([i]) => i !== S.PLATE) ? ', plus what the goal asks for' : ''}. ${w.wasted} other items wasted so far.`;
+  if (finger) { el.style.display = 'none'; fingerInfo(s); return; }
   el.style.display = s ? 'block' : 'none'; if (!s) return;
   if (el._s !== s) { el.innerHTML = s; el._s = s; }
   const r = cv.getBoundingClientRect(), q = $('wrap').getBoundingClientRect();
-  const ox = r.left - q.left, oy = r.top - q.top, tw = el.offsetWidth, th = el.offsetHeight;
+  const ox = r.left - q.left - vx, oy = r.top - q.top - vy, tw = el.offsetWidth, th = el.offsetHeight;
   let x = ox + hover.px + 18, y = oy + hover.py + 16;
   if (p && !S.isLine(p.it) && p.it.t !== 'remove') { // beside the machine being placed, never over it
     x = ox + (p.it.x + 2) * Z + 8; y = Math.max(0, Math.min(q.height - th, oy + p.it.y * Z));
     if (x + tw > q.width) x = ox + p.it.x * Z - 8 - tw;
   } else { if (x + tw > q.width) x -= tw + 34; if (y + th > q.height) y -= th + 28; }
+  x = clamp(x, 0, Math.max(0, q.width - tw)); y = Math.max(0, y);
   el.style.left = x + 'px'; el.style.top = y + 'px';
 }
 function pos(e) {
-  const r = cv.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top;
+  const r = cv.getBoundingClientRect(), px = e.clientX - r.left + vx, py = e.clientY - r.top + vy; // on the map, not the screen
   const x = Math.max(0, Math.min(W - 1, Math.floor(px / Z))), y = Math.max(0, Math.min(H - 1, Math.floor(py / Z)));
   return { x, y, px, py, c: y * W + x };
 }
@@ -596,11 +665,62 @@ function orderAt(c) { // prefer what is visible now, then ghosts
   }
   return -1;
 }
-cv.onpointermove = e => { hover = pos(e); };
-cv.onpointerleave = () => { if (!drag) hover = null; };
+// Touch: one finger acts when it lets go, so there is a preview first. Two fingers zoom and pan, and never build.
+const fingers = new Map(); let pinch = null; // pinch: finger distance and zoom at the start, and the map point held
+const onMap = (x, y) => { const r = cv.getBoundingClientRect(); return [(x - r.left + vx) / Z, (y - r.top + vy) / Z]; };
+const between = () => { const [a, b] = [...fingers.values()]; return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)) }; };
+const offMap = e => { const r = cv.getBoundingClientRect(), m = 16; return e.clientX < r.left - m || e.clientX > r.left + r.width + m || e.clientY < r.top - m || e.clientY > r.top + r.height + m; };
+// The nearest tile within tol pixels that passes, or the one touched: a fingertip is larger than a tile.
+function near(p, tol, ok) {
+  let at = p.c, least = ok(p.c) ? -1 : tol;
+  for (let c = 0; c < W * H; c++) {
+    const x = c % W * Z, y = (c / W | 0) * Z, d = Math.hypot(p.px - clamp(p.px, x, x + Z), p.py - clamp(p.py, y, y + Z));
+    if (d < least && ok(c)) { least = d; at = c; }
+  }
+  return at === p.c ? p : { x: at % W, y: at / W | 0, px: cx(at), py: cy(at), c: at };
+}
+// Both return whether the shared code below should go on with this touch.
+function touchDown(e) {
+  fingers.set(e.pointerId, { x: e.clientX, y: e.clientY }); cv.setPointerCapture(e.pointerId);
+  if (fingers.size > 1) {
+    if (fingers.size === 2) { const m = between(), [mx, my] = onMap(m.x, m.y); pinch = { d: m.d, zoom, mx, my }; }
+    finger = drag = hover = null; info(); return false;
+  }
+  finger = { x: e.clientX, y: e.clientY, moved: false }; msg = '';
+  if (tool === 'select') {
+    const seen = [stateAt(head).topo.occ, ghosts.topo.occ];
+    hover = near(hover, 16, c => seen.some(o => o[c] !== S.EMPTY));
+    if (seen.every(o => o[hover.c] === S.EMPTY)) { const [mx, my] = onMap(e.clientX, e.clientY); drag = { kind: 'pan', mx, my }; hover = null; return false; }
+  } else if (tool === 'belt') hover = near(hover, 8, c => layout.topo.occ[c] !== S.EMPTY);
+  return tool === 'select' || tool === 'belt' || tool === 'bridge' || tool === 'remove';
+}
+function touchMove(e) {
+  if (!fingers.has(e.pointerId)) return;
+  fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pinch) { if (fingers.size > 1) { const m = between(); setView(pinch.zoom * m.d / pinch.d, pinch.mx, pinch.my, m.x, m.y); } return; }
+  if (!finger) return;
+  if (!finger.moved && drag && Math.hypot(e.clientX - finger.x, e.clientY - finger.y) < 8) return; // a tap is never quite still
+  finger.moved = true;
+  if (drag && drag.kind === 'pan') setView(zoom, drag.mx, drag.my, e.clientX, e.clientY); else hover = offMap(e) ? null : pos(e);
+}
+function touchUp(e) {
+  fingers.delete(e.pointerId);
+  if (pinch) { if (!fingers.size) pinch = null; return false; }
+  if (!finger) return false;
+  const { moved } = finger, d = drag, stop = () => { finger = drag = null; info(); return false; };
+  if (d && d.kind === 'pan') { if (!moved) { sel = -1; drawList(); } return stop(); }
+  if (offMap(e)) { hover = null; return stop(); }
+  if (tool === 'select' && !moved) return stop(); // keep the tooltip up
+  if (!d) { hover = pos(e); const p = preview(); hover = null; stop(); if (p) insert(p.it); return false; }
+  if (!moved && tool !== 'remove') { hover = null; stop(); flash('Keep your finger down and drag to where it should go.'); return false; }
+  finger = null; info(); return true;
+}
+cv.onpointermove = e => { touch = e.pointerType === 'touch'; if (touch) touchMove(e); else hover = pos(e); };
+cv.onpointerleave = () => { if (!drag && !touch) hover = null; };
 cv.oncontextmenu = e => e.preventDefault();
 cv.onpointerdown = e => {
-  hover = pos(e);
+  touch = e.pointerType === 'touch'; hover = pos(e);
+  if (touch && !touchDown(e)) return;
   if (e.button === 2) { drag = null; const i = orderAt(hover.c); if (i >= 0) removeOrder(i); return; }
   if (e.button) return;
   cv.setPointerCapture(e.pointerId);
@@ -612,17 +732,21 @@ cv.onpointerdown = e => {
   else { const p = preview(); if (p) insert(p.it); }
 };
 cv.onpointerup = e => {
+  if (e.pointerType === 'touch' && !touchUp(e)) return;
   if (!drag) return;
-  hover = pos(e); const p = preview(), d = drag; drag = null;
+  hover = pos(e); const p = preview(), d = drag, at = hover.c; drag = null; if (touch) hover = null;
   if (d.kind === 'move') {
-    if (hover.c === d.c) return;
+    if (at === d.c) return;
     const q = queue.slice(); q[d.i] = p.it;
     const c = S.check(S.layoutAt(q, d.i, level), p.it); if (!c.ok) return flash(c.why);
     edit(() => { queue[d.i] = p.it; }); return;
   }
-  if (p) insert(p.it); else if (tool === 'belt') flash(noRoute(d.c, hover.c)); else if (tool === 'bridge') flash('Drag from where the bridge starts to where it lands.');
+  if (p) insert(p.it); else if (tool === 'belt') flash(noRoute(d.c, at)); else if (tool === 'bridge') flash('Drag from where the bridge starts to where it lands.');
 };
-cv.onpointercancel = () => { drag = null; };
+cv.onpointercancel = e => {
+  drag = null; if (e.pointerType !== 'touch') return;
+  fingers.delete(e.pointerId); finger = hover = null; if (!fingers.size) pinch = null; info();
+};
 
 // ---------- timeline ----------
 const tl = $('tl');
@@ -656,6 +780,10 @@ function replayFrom() {
 }
 const togglePlay = () => { playing = !playing; if (playing && head >= res.end) head = replayFrom(); };
 $('play').onclick = togglePlay;
+$('orders').onclick = () => showOrders(!$('orders').className);
+$('help').onclick = () => $('side').classList.toggle('help');
+$('del').onclick = () => { if (queue[sel]) removeOrder(sel); hover = null; };
+$('undo2').onclick = () => $('undo').onclick();
 $('speed').onclick = () => { speed = { 1: 4, 4: 16, 16: 64, 64: 1 }[speed]; $('speed').textContent = speed + 'x'; };
 $('undo').onclick = () => swap(undo, redo); $('redo').onclick = () => swap(redo, undo);
 const load = q => edit(() => { queue = copy(q); cursor = queue.length; sel = -1; });
@@ -684,6 +812,7 @@ window.onkeydown = e => {
   else { const t = tools().find(t => KEYS[t] === e.key.toLowerCase()); if (t) setTool(t); }
 };
 window.onresize = resize;
+if (window.ResizeObserver) { const o = new ResizeObserver(resize); o.observe($('wrap')); o.observe(tl); } // panels can grow without the window changing
 
 const EXAMPLE = [{"t":"miner","x":8,"y":6},{"t":"belt","from":261,"path":[262,298,334],"end":-1},{"t":"belt","from":-1,"path":[334,335,336,337,338,339,340],"end":341},{"t":"miner","x":11,"y":14},{"t":"belt","from":515,"path":[479,443,407,371],"end":335},{"t":"furnace","x":12,"y":7},{"t":"belt","from":-1,"path":[336],"end":300},{"t":"belt","from":301,"path":[],"end":337},{"t":"miner","x":8,"y":4},{"t":"belt","from":189,"path":[190,226],"end":262},{"t":"belt","from":-1,"path":[641,605,569,533,497,461,425,389],"end":-1},{"t":"belt","from":-1,"path":[389,388,387,386,385,384,383,382,381,380],"end":379},{"t":"belt","from":-1,"path":[206,242,278,314,350],"end":386},{"t":"miner","x":27,"y":14},{"t":"belt","from":532,"path":[],"end":533},{"t":"miner","x":27,"y":4},{"t":"belt","from":207,"path":[],"end":206},{"t":"furnace","x":24,"y":8},{"t":"belt","from":-1,"path":[385],"end":349},{"t":"belt","from":348,"path":[],"end":384},{"t":"miner","x":27,"y":16},{"t":"belt","from":604,"path":[],"end":605},{"t":"miner","x":30,"y":14},{"t":"belt","from":534,"path":[],"end":533},{"t":"furnace","x":24,"y":11},{"t":"belt","from":-1,"path":[385],"end":421},{"t":"belt","from":420,"path":[],"end":384},{"t":"miner","x":30,"y":16},{"t":"belt","from":606,"path":[],"end":605},{"t":"furnace","x":22,"y":8},{"t":"belt","from":-1,"path":[383],"end":347},{"t":"belt","from":346,"path":[],"end":382},{"t":"furnace","x":22,"y":11},{"t":"belt","from":-1,"path":[383],"end":419},{"t":"belt","from":418,"path":[],"end":382}];
 

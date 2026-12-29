@@ -2,7 +2,7 @@
 const vm = require('vm'), fs = require('fs'), assert = require('assert'), path = require('path');
 const store = {}, els = {}; let frameFn = null, now = 0;
 const ctx2d = new Proxy({}, { get: (o, k) => k in o ? o[k] : () => {}, set: (o, k, v) => { o[k] = v; return true; } });
-const mk = id => ({ id, style: {}, children: [], classList: { on: {}, add() {}, remove() {}, toggle(k, v) { this.on[k] = v; } }, clientWidth: 900, clientHeight: 76, offsetWidth: 100, offsetHeight: 50, scrollTop: 0,
+const mk = id => ({ id, style: {}, children: [], classList: { on: {}, add() {}, remove() {}, contains() {}, toggle(k, v) { this.on[k] = v; } }, clientWidth: 900, clientHeight: 76, offsetWidth: 100, offsetHeight: 50, scrollTop: 0,
   getContext: () => ctx2d, toDataURL: () => 'data:', getBoundingClientRect: () => ({ left: 0, top: 0, width: 864, height: 528 }), append(...a) { this.children.push(...a); },
   querySelector() { return this._b || (this._b = mk('b')); }, querySelectorAll() { return this.children.filter(c => /^row/.test(c.className)); },
   setPointerCapture() {}, scrollIntoView() {}, blur() {}, set innerHTML(v) { this._h = v; this.children = []; }, get innerHTML() { return this._h; } });
@@ -10,7 +10,7 @@ const boot = () => {
   for (const k in els) delete els[k];
   const c = { console, Math, JSON, Object, setTimeout, performance, devicePixelRatio: 1, requestAnimationFrame: f => { frameFn = f; },
     localStorage: { getItem: k => store[k] || null, setItem: (k, v) => { store[k] = v; } },
-    document: { getElementById: id => els[id] || (els[id] = mk(id)), createElement: () => mk('new'), activeElement: null } };
+    document: { getElementById: id => els[id] || (els[id] = mk(id)), createElement: () => mk('new'), body: mk('body'), activeElement: null } };
   c.window = c; vm.createContext(c);
   for (const f of ['levels.js', 'sim.js', 'quick.js', 'game.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, f), 'utf8'), c, { filename: f });
   return c;
@@ -80,6 +80,23 @@ const click = (x, y, btn) => drag(x, y, x, y, btn), types = () => ev("queue.map(
     ev("setTool('bridge')"); drag(12, 5, 13, 16); assert.strictEqual(ev('queue[3].t + queue[3].path'), 'bridge' + [5 * 36 + 12, 10 * 36 + 12], 'snaps straight and to the longest span');
     c.onkeydown({ key: '0' }); assert.strictEqual(ev('tool'), 'remove');
     ev(`queue = ${saved}; cursor = queue.length; refresh()`); frame();
+  }
+  { // touch: builds on release after a preview, two fingers only zoom, and the grip reorders
+    const saved = ev('JSON.stringify(queue)'), m = els.map, n = () => ev('queue.length');
+    const t = (x, y, id) => ({ clientX: x * 24, clientY: y * 24, button: 0, pointerId: id || 1, pointerType: 'touch' }); // in tiles, at a corner
+    const swipe = (x, y, a, b) => { m.onpointerdown(t(x, y)); frame(); m.onpointermove(t(a, b)); frame(); m.onpointerup(t(a, b)); frame(); };
+    ev("queue = []; cursor = 0; refresh(); setTool('miner')"); frame();
+    m.onpointerdown(t(3, 3)); m.onpointermove(t(9, 6)); frame(); assert.strictEqual(n(), 0, 'only a preview so far'); assert(/of 4 tiles/.test(els.info.innerHTML));
+    m.onpointerup(t(9, 6)); frame(); assert.strictEqual(ev('queue[0].x + "," + queue[0].y'), '8,5', 'centred on the finger');
+    swipe(12, 15, 12, 40); assert.strictEqual(n(), 1, 'let go off the map cancels');
+    ev("setTool('belt')"); swipe(9.5, 7.2, 9.6, 7.2); assert.strictEqual(n(), 1, 'a tap builds no belt');
+    swipe(9.5, 7.2, 17.5, 10.5); assert.strictEqual(n(), 2, ev('msg')); assert(ev('queue[1].from') >= 0 || ev('res.log[1].tick') != null);
+    ev("setTool('miner')"); m.onpointerdown(t(10, 10, 1)); m.onpointerdown(t(12, 10, 2)); m.onpointermove(t(13, 10, 2)); frame();
+    assert(ev('zoom') > 1.4, 'pinch zooms'); m.onpointerup(t(13, 10, 2)); m.onpointermove(t(5, 5, 1)); m.onpointerup(t(5, 5, 1)); frame(); assert.strictEqual(n(), 2, 'a pinch never builds');
+    ev("zoom = 1; resize(); setTool('select')"); swipe(9, 6, 9.1, 6); assert.strictEqual(ev('sel'), 0); assert.strictEqual(els.del.style.display, '');
+    swipe(9, 6, 9, 5); assert.strictEqual(ev('queue[0].y'), 4, 'drag moves'); els.del.onclick(); assert.strictEqual(n(), 1, 'delete button');
+    m.onpointerdown(t(9, 6)); m.onpointercancel(t(9, 6)); assert.strictEqual(ev('finger'), null); assert.strictEqual(ev('fingers.size'), 0);
+    ev(`touch = false; hover = null; queue = ${saved}; cursor = queue.length; sel = -1; refresh()`); frame();
   }
   { // the row under the pointer is highlighted on the map, also while dragging
     const at = i => ev(`rows[${i}]`), noop = { preventDefault() {}, relatedTarget: null };

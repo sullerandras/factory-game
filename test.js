@@ -128,6 +128,8 @@ if (require.main === module) {
     const cached = read('sw.js').match(/FILES = \[(.*)\]/)[1], copied = read('.github/workflows/pages.yml').match(/cp (.*) _site/)[1].split(' ');
     const scripts = [...read('index.html').matchAll(/<script src="(.*?)"/g)].map(m => m[1]); assert(scripts.length);
     for (const f of scripts) { assert(cached.includes(`'${f}'`), f + ' missing in sw.js'); assert(copied.includes(f), f + ' missing in pages.yml'); }
+    const icons = JSON.parse(read('manifest.webmanifest')).icons.map(i => i.src);
+    for (const f of ['manifest.webmanifest', ...icons]) { assert(cached.includes(`'${f}'`), f + ' missing in sw.js'); assert(copied.includes(f), f + ' missing in pages.yml'); }
   }
   console.log('all checks passed');
 }
