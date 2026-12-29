@@ -531,8 +531,10 @@ function draw() {
   // placement preview
   const p = preview();
   if (p) {
-    g.globalAlpha = .75; drawOrder(p.it, p.ok); g.globalAlpha = 1;
-    if (!p.ok && !S.isLine(p.it) && p.it.t !== 'remove') { g.fillStyle = '#ff5a4577'; g.fillRect(p.it.x * Z, p.it.y * Z, 2 * Z, 2 * Z); }
+    const machine = !S.isLine(p.it) && p.it.t !== 'remove';
+    g.globalAlpha = finger && machine ? .5 : .75; drawOrder(p.it, p.ok); g.globalAlpha = 1;
+    if (finger && machine) outlineOrder(p.it, p.ok ? '#7ccf8a' : '#ef7d6b');
+    if (!p.ok && machine) { g.fillStyle = '#ff5a4577'; g.fillRect(p.it.x * Z, p.it.y * Z, 2 * Z, 2 * Z); }
   }
   if ((tool === 'belt' || tool === 'bridge') && hover) { // what the belt will connect
     if (drag) outline(drag.c, layout, '#7ccf8a');
@@ -551,13 +553,17 @@ function draw() {
   $('power').textContent = w.demand + ' / ' + w.supply; $('power').className = w.demand > w.supply ? 'bad' : '';
   $('clock').textContent = fmt(w.tick); $('play').textContent = playing ? 'Pause' : 'Play';
 }
-// What is under the finger, twice as large and above it, or beside it near the top.
+// What is under the finger, above it or beside it near the top. Shows some 7 tiles across, so there is ground to see around a building.
+const lens = document.createElement('canvas'); // a copy, as the loupe can overlap what it shows
 function loupe() {
-  const R = 46, x = hover.px - vx, y = hover.py - vy, up = y - 90 >= R;
-  const lx = up ? clamp(x, R + 2, cw - R - 2) : x + (x < cw / 2 ? 100 : -100), ly = up ? y - 90 : clamp(y, R + 2, ch - R - 2);
+  const R = Math.min(70, ch / 2 - 3), k = clamp(20 / Z, 1, 2.5), s = R / k, off = R + 46;
+  const x = hover.px - vx, y = hover.py - vy, up = y - off >= R;
+  const lx = clamp(up ? x : x + (x < cw / 2 ? off : -off), R + 2, cw - R - 2), ly = up ? y - off : clamp(y, R + 2, ch - R - 2);
+  lens.width = lens.height = Math.ceil(2 * s * dpr); // also clears it
+  lens.getContext('2d').drawImage(cv, Math.round((s - x) * dpr), Math.round((s - y) * dpr));
   g.save(); g.setTransform(dpr, 0, 0, dpr, 0, 0);
   g.beginPath(); g.arc(lx, ly, R, 0, 7); g.save(); g.clip(); g.fillStyle = '#15191b'; g.fillRect(lx - R, ly - R, 2 * R, 2 * R);
-  g.drawImage(cv, (x - R / 2) * dpr, (y - R / 2) * dpr, R * dpr, R * dpr, lx - R, ly - R, 2 * R, 2 * R); g.restore();
+  g.drawImage(lens, lx - R, ly - R, 2 * R, 2 * R); g.restore();
   g.strokeStyle = '#e4e8e6'; g.lineWidth = 2; g.stroke(); g.restore();
 }
 // Later orders' cells: routing steers around them.
