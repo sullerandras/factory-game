@@ -86,14 +86,18 @@ const click = (x, y, btn) => drag(x, y, x, y, btn), types = () => ev("queue.map(
     const t = (x, y, id) => ({ clientX: x * 24, clientY: y * 24, button: 0, pointerId: id || 1, pointerType: 'touch' }); // in tiles, at a corner
     const swipe = (x, y, a, b) => { m.onpointerdown(t(x, y)); frame(); m.onpointermove(t(a, b)); frame(); m.onpointerup(t(a, b)); frame(); };
     ev("queue = []; cursor = 0; refresh(); setTool('miner')"); frame();
-    m.onpointerdown(t(3, 3)); m.onpointermove(t(9, 6)); frame(); assert.strictEqual(n(), 0, 'only a preview so far'); assert(/of 4 tiles/.test(els.info.innerHTML));
+    m.onpointerdown(t(3, 3)); assert(ev('!!finger.wait && !preview()')); ev('rested()'); m.onpointermove(t(9, 6)); frame(); assert.strictEqual(n(), 0, 'only a preview so far'); assert(/of 4 tiles/.test(els.info.innerHTML));
     m.onpointerup(t(9, 6)); frame(); assert.strictEqual(ev('queue[0].x + "," + queue[0].y'), '8,5', 'centred on the finger');
-    swipe(12, 15, 12, 40); assert.strictEqual(n(), 1, 'let go off the map cancels');
+    m.onpointerdown(t(12, 15)); ev('rested()'); m.onpointermove(t(12, 40)); m.onpointerup(t(12, 40)); frame(); assert.strictEqual(n(), 1, 'let go off the map cancels');
     ev("setTool('belt')"); swipe(9.5, 7.2, 9.6, 7.2); assert.strictEqual(n(), 1, 'a tap builds no belt');
     swipe(9.5, 7.2, 17.5, 10.5); assert.strictEqual(n(), 2, ev('msg')); assert(ev('queue[1].from') >= 0 || ev('res.log[1].tick') != null);
     ev("setTool('miner')"); m.onpointerdown(t(10, 10, 1)); m.onpointerdown(t(12, 10, 2)); m.onpointermove(t(13, 10, 2)); frame();
     assert(ev('zoom') > 1.4, 'pinch zooms'); m.onpointerup(t(13, 10, 2)); m.onpointermove(t(5, 5, 1)); m.onpointerup(t(5, 5, 1)); frame(); assert.strictEqual(n(), 2, 'a pinch never builds');
-    ev("zoom = 1; resize(); setTool('select')"); swipe(9, 6, 9.1, 6); assert.strictEqual(ev('sel'), 0); assert.strictEqual(els.del.style.display, '');
+    for (const k of ['miner', 'belt', 'remove']) { // a swipe that sets off at once pans, it never builds
+      ev(`setTool('${k}'); setView(2, 18, 11, 432, 264)`); const vx = ev('vx'); swipe(15, 2, 12, 2); assert.strictEqual(n(), 2, k); assert.strictEqual(ev('vx'), vx + 72, k + ' pans'); assert.strictEqual(ev('drag || finger'), null);
+    }
+    ev("zoom = 1; resize(); setTool('miner')"); swipe(12, 15, 12, 15); assert.strictEqual(n(), 3, 'a quick tap builds'); els.undo.onclick();
+    ev("setTool('select')"); swipe(9, 6, 9.1, 6); assert.strictEqual(ev('sel'), 0); assert.strictEqual(els.del.style.display, '');
     swipe(9, 6, 9, 5); assert.strictEqual(ev('queue[0].y'), 4, 'drag moves'); els.del.onclick(); assert.strictEqual(n(), 1, 'delete button');
     m.onpointerdown(t(9, 6)); m.onpointercancel(t(9, 6)); assert.strictEqual(ev('finger'), null); assert.strictEqual(ev('fingers.size'), 0);
     ev(`touch = false; hover = null; queue = ${saved}; cursor = queue.length; sel = -1; refresh()`); frame();

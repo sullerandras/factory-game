@@ -156,7 +156,7 @@ function info() {
   const el = $('info'); fingerText = '';
   if (msg && performance.now() - msgT < 3000) { el.textContent = msg; el.className = 'bad'; return; }
   el.className = '';
-  el.textContent = tool === 'select' ? touch ? 'Tap a building to see it and find its order. Drag a machine to move it. Pinch to zoom, drag the ground to pan.' : 'Click a building to find its order. Drag a machine to move it. Right-click with any tool deletes an order.'
+  el.textContent = tool === 'select' ? touch ? 'Tap a building to see it and find its order. Drag a machine to move it. Pinch to zoom, swipe the ground to pan.' : 'Click a building to find its order. Drag a machine to move it. Right-click with any tool deletes an order.'
     : `${DEFS[tool].cost ? DEFS[tool].cost + (tool === 'belt' ? ' plate' : ' plates') + (tool === 'bridge' ? ' per tile of length. ' : tool === 'belt' ? ` from one tile to the next, +${S.SPLIT_COST} to split an existing belt. ` : '. ') : ''}${DEFS[tool].desc}`;
 }
 function drawTools() {
@@ -624,7 +624,7 @@ function fingerInfo(s) {
   fingerText = s; $('info').className = ''; $('info').innerHTML = s.replace(/<br>/g, '. ');
 }
 function tooltip(w, p) {
-  const el = $('tip'); if (!hover) { el.style.display = 'none'; if (finger) fingerInfo('Let go here to cancel.'); return; }
+  const el = $('tip'); if (!hover) { el.style.display = 'none'; if (finger && !finger.wait && !(drag && drag.kind === 'pan')) fingerInfo('Let go here to cancel.'); return; }
   const o = w.topo.occ[hover.c]; let s = '';
   if (p && !(drag && drag.kind === 'move')) {
     if (S.isLine(p.it) ? drag : p.it.t === 'remove' ? p.ok : finger || o === S.EMPTY || p.upgrade) {
@@ -672,6 +672,9 @@ function orderAt(c) { // prefer what is visible now, then ghosts
   return -1;
 }
 // Touch: one finger acts when it lets go, so there is a preview first. Two fingers zoom and pan, and never build.
+// A finger that sets off at once pans instead. It has to rest first to build, except to drag from something with a
+// belt, bridge or demolish.
+const REST = 250, SWIPE = 10; // ms, pixels
 const fingers = new Map(); let pinch = null; // pinch: finger distance and zoom at the start, and the map point held
 const onMap = (x, y) => { const r = cv.getBoundingClientRect(); return [(x - r.left + vx) / Z, (y - r.top + vy) / Z]; };
 const between = () => { const [a, b] = [...fingers.values()]; return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)) }; };
@@ -698,13 +701,24 @@ function touchDown(e) {
     hover = near(hover, 16, c => seen.some(o => o[c] !== S.EMPTY));
     if (seen.every(o => o[hover.c] === S.EMPTY)) { const [mx, my] = onMap(e.clientX, e.clientY); drag = { kind: 'pan', mx, my }; hover = null; return false; }
   } else if (tool === 'belt') hover = near(hover, 8, c => layout.topo.occ[c] !== S.EMPTY);
-  return tool === 'select' || tool === 'belt' || tool === 'bridge' || tool === 'remove';
+  if (tool !== 'select' && (!dragged() || layout.topo.occ[hover.c] < S.OBELT)) {
+    const f = finger; f.wait = hover; hover = null;
+    setTimeout(() => { if (finger === f && f.wait) rested(); }, REST);
+    return false;
+  }
+  return true;
 }
+const dragged = () => tool === 'belt' || tool === 'bridge' || tool === 'remove';
+function rested() { hover = finger.wait; finger.wait = null; if (dragged()) drag = { ...hover }; }
 function touchMove(e) {
   if (!fingers.has(e.pointerId)) return;
   fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (pinch) { if (fingers.size > 1) { const m = between(); setView(pinch.zoom * m.d / pinch.d, pinch.mx, pinch.my, m.x, m.y); } return; }
   if (!finger) return;
+  if (finger.wait) {
+    if (Math.hypot(e.clientX - finger.x, e.clientY - finger.y) < SWIPE) return;
+    const [mx, my] = onMap(finger.x, finger.y); drag = { kind: 'pan', mx, my }; finger.wait = null;
+  }
   if (!finger.moved && drag && Math.hypot(e.clientX - finger.x, e.clientY - finger.y) < 8) return; // a tap is never quite still
   finger.moved = true;
   if (drag && drag.kind === 'pan') setView(zoom, drag.mx, drag.my, e.clientX, e.clientY); else hover = offMap(e) ? null : pos(e);
@@ -713,6 +727,7 @@ function touchUp(e) {
   fingers.delete(e.pointerId);
   if (pinch) { if (!fingers.size) pinch = null; return false; }
   if (!finger) return false;
+  if (finger.wait) rested(); // a quick tap
   const { moved } = finger, d = drag, stop = () => { finger = drag = null; info(); return false; };
   if (d && d.kind === 'pan') { if (!moved) { sel = -1; drawList(); } return stop(); }
   if (offMap(e)) { hover = null; return stop(); }
@@ -734,7 +749,7 @@ cv.onpointerdown = e => {
     const i = orderAt(hover.c); if (i < 0) { sel = -1; drawList(); return; }
     sel = i; drawList(); const row = $('list').querySelectorAll('.row')[i]; if (row) row.scrollIntoView({ block: 'nearest' });
     if (queue[i].x != null && queue[i].t !== 'remove') drag = { kind: 'move', i, dx: hover.x - queue[i].x, dy: hover.y - queue[i].y, c: hover.c };
-  } else if (tool === 'belt' || tool === 'bridge' || tool === 'remove') drag = { ...hover };
+  } else if (dragged()) drag = { ...hover };
   else { const p = preview(); if (p) insert(p.it); }
 };
 cv.onpointerup = e => {

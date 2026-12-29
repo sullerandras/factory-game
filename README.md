@@ -29,8 +29,9 @@ The latest 20 are saved. Changing the generator in `quick.js` changes what every
 
 ## Phones
 
-Touch builds when the finger is lifted: hold and slide to see the preview, slide off the map to cancel. Pinch to zoom, two
-fingers to pan. With Select, dragging the ground also pans, and a selected order gets a delete button. The Orders button
+Touch builds when the finger is lifted: hold still for a moment to see the preview, then slide to adjust it, or off the map
+to cancel. A quick tap builds right away. Swiping without holding pans, with any tool, but a belt, bridge or demolish box
+started on a machine or belt is drawn at once. Pinch to zoom. With Select, a selected order gets a delete button. The Orders button
 opens the build order, where rows are dragged by their grip. Added to the home screen, the game runs full screen.
 The phone layout is the media queries at the end of the styles in `index.html`; the touch code is above `touchDown` in `game.js`.
 
