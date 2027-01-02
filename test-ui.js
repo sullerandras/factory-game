@@ -1,6 +1,6 @@
 // node test-ui.js : drives game.js with pointer events against a stub DOM (no rendering check).
 const vm = require('vm'), fs = require('fs'), assert = require('assert'), path = require('path');
-const store = {}, els = {}; let frameFn = null, now = 0;
+const store = {}, els = {}; let frameFn = null, now = 0, asked = 0, listeners = {};
 const ctx2d = new Proxy({}, { get: (o, k) => k in o ? o[k] : () => {}, set: (o, k, v) => { o[k] = v; return true; } });
 const mk = id => ({ id, style: {}, children: [], classList: { on: {}, add() {}, remove() {}, contains() {}, toggle(k, v) { this.on[k] = v; } }, clientWidth: 900, clientHeight: 76, offsetWidth: 100, offsetHeight: 50, scrollTop: 0,
   getContext: () => ctx2d, toDataURL: () => 'data:', getBoundingClientRect: () => ({ left: 0, top: 0, width: 864, height: 528 }), append(...a) { this.children.push(...a); },
@@ -8,7 +8,7 @@ const mk = id => ({ id, style: {}, children: [], classList: { on: {}, add() {}, 
   setPointerCapture() {}, scrollIntoView() {}, blur() {}, set innerHTML(v) { this._h = v; this.children = []; }, get innerHTML() { return this._h; } });
 const boot = () => {
   for (const k in els) delete els[k];
-  const c = { console, Math, JSON, Object, setTimeout, performance, devicePixelRatio: 1, requestAnimationFrame: f => { frameFn = f; },
+  const c = { console, Math, JSON, Object, setTimeout, performance, devicePixelRatio: 1, requestAnimationFrame: f => { frameFn = f; asked++; }, addEventListener: (k, f) => { listeners[k] = f; },
     localStorage: { getItem: k => store[k] || null, setItem: (k, v) => { store[k] = v; } },
     document: { getElementById: id => els[id] || (els[id] = mk(id)), createElement: () => mk('new'), body: mk('body'), activeElement: null } };
   c.window = c; vm.createContext(c);
@@ -50,6 +50,14 @@ const click = (x, y, btn) => drag(x, y, x, y, btn), types = () => ev("queue.map(
     ev('playing = false; sel = 3; head = res.end'); els.play.onclick(); assert.strictEqual(ev('head'), ev('res.log[3].tick + 1'));
     ev('playing = false; sel = -1; head = res.end'); els.play.onclick(); assert.strictEqual(ev('head'), ev('res.log[queue.length - 1].tick + 1'));
     ev('playing = false; head = 500'); els.play.onclick(); assert.strictEqual(ev('head'), 500, 'elsewhere it just carries on');
+  }
+  { // frames are only asked for while playing or when something happened
+    const asks = f => { const n = asked; f(); return asked - n; };
+    ev('playing = false'); frame(); assert.strictEqual(asks(frame), 0, 'idle');
+    assert.strictEqual(asks(() => { listeners.pointermove(); listeners.click(); }), 1, 'input asks for one frame'); assert.strictEqual(asks(frame), 0, 'and no more');
+    for (const f of ['drawList()', 'info()', 'resize()']) { assert.strictEqual(asks(() => ev(f)), 1, f); frame(); }
+    now += 60000; ev('head = 100; playing = true'); assert.strictEqual(asks(frame), 1, 'playing'); assert.strictEqual(ev('head'), 100, 'no jump after a pause');
+    frame(); assert(ev('head') > 100); ev('head = res.end'); frame(); assert(!ev('playing')); assert.strictEqual(asks(frame), 0, 'stops at the end');
   }
   for (const t of [0, 1, 300, 600, 5000]) { // list fading matches what stands on the map
     ev(`head=${t}; playing=false`); frame();

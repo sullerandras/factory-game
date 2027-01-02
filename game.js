@@ -19,6 +19,20 @@ let undo = [], redo = [], hover = null, drag = null, sel = -1;
 const coarse = !!window.matchMedia && matchMedia('(pointer: coarse)').matches; // mainly used by touch
 let touch = coarse, finger = null; // last pointer on the map was a finger; the finger acting on it now
 
+// ---------- redrawing ----------
+// Nothing is drawn while nothing changes, so an idle game costs no CPU or GPU. Playing keeps the frames coming; any
+// input asks for one below, and so must whatever else changes the picture, such as a timer.
+let due = false, last = 0; // last: time of the previous frame while playing, else 0
+function wake() { if (!due) { due = true; requestAnimationFrame(frame); } }
+function frame(t) {
+  due = false;
+  if (playing) { head += (last ? Math.min(.1, (t - last) / 1000) : 0) * TPS * speed; if (head >= res.end) { head = res.end; playing = false; } }
+  last = playing ? t : 0;
+  draw(); drawTimeline(); if (playing) wake();
+}
+for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'pointerover', 'pointerout', 'click', 'keydown', 'submit', 'dragover', 'dragleave', 'drop', 'dragend', 'contextrestored'])
+  window.addEventListener(type, wake, { capture: true, passive: true }); // capture: also when a handler stops the event
+
 // ---------- state ----------
 const copy = q => JSON.parse(JSON.stringify(q));
 function save() { saved[level.id] = { queue, best }; try { localStorage.setItem(KEY, JSON.stringify({ level: level.id, levels: saved })); } catch (e) { /* private mode */ } }
@@ -153,7 +167,7 @@ function flash(s) { msg = s; msgT = performance.now(); info(); setTimeout(info, 
 
 // ---------- panels ----------
 function info() {
-  const el = $('info'); fingerText = '';
+  const el = $('info'); fingerText = ''; wake();
   if (msg && performance.now() - msgT < 3000) { el.textContent = msg; el.className = 'bad'; return; }
   el.className = '';
   el.textContent = tool === 'select' ? touch ? 'Tap a building to see it and find its order. Drag a machine to move it. Pinch to zoom, swipe the ground to pan.' : 'Click a building to find its order. Drag a machine to move it. Right-click with any tool deletes an order.'
@@ -194,6 +208,7 @@ function syncList(tick) {
 }
 let dragRow = -1, hot = -1; // hot: order whose row is under the pointer, highlighted on the map
 function drawList() {
+  wake(); // fades the rows
   $('orders').textContent = 'Orders ' + queue.length;
   if (grip) { grip.stale = true; return; } // redrawn when the row is let go
   const el = $('list'), top = el.scrollTop; el.innerHTML = ''; rows = []; builtShown = hot = -1;
@@ -305,6 +320,7 @@ function resize() {
   const q = $('wrap').getBoundingClientRect(); // the middle stays in the middle
   setView(zoom, (vx + cw / 2) / Z, (vy + ch / 2) / Z, q.left + q.width / 2, q.top + q.height / 2);
   const t = $('tl'); t.width = t.clientWidth * dpr; t.height = t.clientHeight * dpr; t.getContext('2d').setTransform(dpr, 0, 0, dpr, 0, 0);
+  wake(); // resizing a canvas clears it
 }
 const DX = [1, 0, -1, 0], DY = [0, 1, 0, -1];
 const cx = c => (c % W + .5) * Z, cy = c => ((c / W | 0) + .5) * Z;
@@ -709,7 +725,7 @@ function touchDown(e) {
   return true;
 }
 const dragged = () => tool === 'belt' || tool === 'bridge' || tool === 'remove';
-function rested() { hover = finger.wait; finger.wait = null; if (dragged()) drag = { ...hover }; }
+function rested() { hover = finger.wait; finger.wait = null; if (dragged()) drag = { ...hover }; wake(); }
 function touchMove(e) {
   if (!fingers.has(e.pointerId)) return;
   fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -837,16 +853,10 @@ if (window.ResizeObserver) { const o = new ResizeObserver(resize); o.observe($('
 
 const EXAMPLE = [{"t":"miner","x":8,"y":6},{"t":"belt","from":261,"path":[262,298,334],"end":-1},{"t":"belt","from":-1,"path":[334,335,336,337,338,339,340],"end":341},{"t":"miner","x":11,"y":14},{"t":"belt","from":515,"path":[479,443,407,371],"end":335},{"t":"furnace","x":12,"y":7},{"t":"belt","from":-1,"path":[336],"end":300},{"t":"belt","from":301,"path":[],"end":337},{"t":"miner","x":8,"y":4},{"t":"belt","from":189,"path":[190,226],"end":262},{"t":"belt","from":-1,"path":[641,605,569,533,497,461,425,389],"end":-1},{"t":"belt","from":-1,"path":[389,388,387,386,385,384,383,382,381,380],"end":379},{"t":"belt","from":-1,"path":[206,242,278,314,350],"end":386},{"t":"miner","x":27,"y":14},{"t":"belt","from":532,"path":[],"end":533},{"t":"miner","x":27,"y":4},{"t":"belt","from":207,"path":[],"end":206},{"t":"furnace","x":24,"y":8},{"t":"belt","from":-1,"path":[385],"end":349},{"t":"belt","from":348,"path":[],"end":384},{"t":"miner","x":27,"y":16},{"t":"belt","from":604,"path":[],"end":605},{"t":"miner","x":30,"y":14},{"t":"belt","from":534,"path":[],"end":533},{"t":"furnace","x":24,"y":11},{"t":"belt","from":-1,"path":[385],"end":421},{"t":"belt","from":420,"path":[],"end":384},{"t":"miner","x":30,"y":16},{"t":"belt","from":606,"path":[],"end":605},{"t":"furnace","x":22,"y":8},{"t":"belt","from":-1,"path":[383],"end":347},{"t":"belt","from":346,"path":[],"end":382},{"t":"furnace","x":22,"y":11},{"t":"belt","from":-1,"path":[383],"end":419},{"t":"belt","from":418,"path":[],"end":382}];
 
-let last = 0;
-function frame(t) {
-  const dt = Math.min(.1, (t - last) / 1000); last = t;
-  if (playing) { head += dt * TPS * speed; if (head >= res.end) { head = res.end; playing = false; } }
-  draw(); drawTimeline(); requestAnimationFrame(frame);
-}
 let first = level;
 try {
   const d = JSON.parse(localStorage.getItem(KEY)), old = JSON.parse(localStorage.getItem(OLD_KEY));
   if (d) { saved = d.levels || {}; const n = /^quick-/.test(d.level) && Q.parseSeed(d.level); first = n ? Q.quickGame(n) : S.LEVELS.find(l => l.id === d.level) || first; }
   else if (old) saved.iron = old; // from before there were levels
 } catch (e) { /* start fresh */ }
-openLevel(first); requestAnimationFrame(frame);
+openLevel(first);
